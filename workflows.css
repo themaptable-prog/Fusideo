@@ -1,0 +1,342 @@
+.fw {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  color: var(--text);
+}
+.fw *,
+.fw *::after,
+.fw *::before {
+  box-sizing: border-box;
+}
+.fw input:not([type='checkbox']),
+.fw select {
+  min-width: 0;
+  width: 100%;
+}
+.fw input[type='checkbox'] {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.fw .fw-head,
+.fw .fw-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fw .fw-head input,
+.fw .fw-head select {
+  width: 160px;
+  flex: 1 1 150px;
+}
+.fw .fw-head input {
+  font-weight: 600;
+}
+.fw .fw-foot {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.fw .fw-grid {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  display: grid;
+  grid-template-columns: minmax(215px, 28%) minmax(0, 1fr);
+  max-height: clamp(340px, 56vh, 620px);
+  min-height: 320px;
+  overflow: hidden;
+}
+.fw .fw-nav,
+.fw .fw-body {
+  overflow: auto;
+  min-width: 0;
+  padding: 15px;
+}
+.fw .fw-nav {
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fw .fw-nav button {
+  display: flex;
+  width: 100%;
+  min-height: 37px;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  white-space: normal;
+  height: auto;
+  flex-shrink: 0;
+  align-items: center;
+}
+.fw .fw-nav button.fw-current {
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--panel));
+}
+.fw .fw-nav button > span {
+  overflow: hidden;
+  display: block;
+}
+.fw .fw-nav strong,
+.fw .fw-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fw .fw-nav small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.fw .fw-nav b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.fw .fw-body {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.fw .fw-body > * {
+  flex-shrink: 0;
+}
+.fw h4 {
+  font-weight: 620;
+  font-size: 14px;
+  margin: 0;
+}
+.fw p {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+  margin: 0;
+}
+.fw .fw-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fw .fw-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(156px, 100%), 1fr));
+  gap: 12px;
+}
+.fw label.field {
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 0;
+}
+.fw label.field :is(select, input) {
+  color: var(--text);
+  font-size: 13px;
+}
+.fw .fw-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  margin-right: 4px;
+  cursor: pointer;
+}
+.fw .fw-divider {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.fw .fw-item {
+  display: grid;
+  grid-template-columns: auto 44px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  cursor: pointer;
+  min-height: 38px;
+}
+.fw .fw-item img {
+  border-radius: 5px;
+  width: 44px;
+  height: 34px;
+  object-fit: cover;
+  background: var(--bg);
+}
+.fw .fw-item small,
+.fw .fw-detail,
+.fw .fw-path {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.fw .fw-detail {
+  text-transform: none;
+}
+.fw .fw-path {
+  font-family: ui-monospace, monospace;
+  color: var(--accent);
+}
+.fw .fw-cards {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 130px;
+  max-height: 54vh;
+}
+.fw .fw-card {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.fw .fw-line {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.fw .fw-line select {
+  min-width: 100px;
+  max-width: 100%;
+  width: auto;
+  flex: 1 1 135px;
+}
+.fw .fw-line input[type='number'] {
+  width: 80px;
+}
+.fw .fw-bad {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+.fw .fw-ok {
+  color: var(--accent);
+}
+.fw .fw-summary {
+  background: var(--raised);
+  padding: 10px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.fw .fw-summary input {
+  min-width: 100px;
+  width: auto;
+}
+.fw progress {
+  width: 100%;
+  accent-color: var(--accent);
+  height: 9px;
+}
+.fw .fw-table {
+  width: 100%;
+  table-layout: fixed;
+  text-align: left;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.fw .fw-table td,
+.fw .fw-table th {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.fw .fw-table th {
+  font-size: 12px;
+  color: var(--muted);
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+}
+.fw .fw-idx {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  background: var(--raised);
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  font-size: 13px;
+}
+.fw audio,
+.fw video,
+.fw canvas {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+  max-height: 40vh;
+  border-radius: 6px;
+}
+.fw details > summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding: 5px 0;
+}
+.fw details pre {
+  font-size: 12px;
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.fw .fw-spacer {
+  flex: 1 0 1px;
+}
+.fw .fw-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+@media (max-width: 700px) {
+  .fw .fw-grid {
+    display: flex;
+    flex-direction: column;
+    max-height: none;
+  }
+  .fw .fw-nav {
+    padding: 9px;
+    max-height: 165px;
+    border-bottom: 1px solid var(--line);
+    border-right: none;
+  }
+  .fw .fw-body {
+    padding: 12px;
+    max-height: none;
+    overflow: visible;
+  }
+  .fw .fw-item {
+    grid-template-columns: auto 42px minmax(0, 1fr);
+  }
+  .fw .fw-item > small {
+    display: none;
+  }
+  .fw .fw-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .fw .fw-line > span:first-child {
+    width: 100%;
+  }
+  .fw .fw-table {
+    font-size: 12px;
+  }
+  .fw .fw-table :is(th, td) {
+    padding: 6px 4px;
+  }
+  .fw .fw-cards {
+    max-height: none;
+  }
+}

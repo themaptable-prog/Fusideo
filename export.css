@@ -1,0 +1,106 @@
+.ex-form [hidden],
+.ex-meta [hidden] {
+  display: none !important;
+}
+.ex-meta,
+.ex-form,
+.ex-form fieldset {
+  min-width: 0;
+}
+.ex-form fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  gap: 16px;
+}
+.ex-form fieldset:disabled {
+  opacity: 0.65;
+}
+.ex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ex-span {
+  grid-column: 1 / -1;
+}
+.ex-grid .field,
+.ex-form .field {
+  min-width: 0;
+}
+.ex-grid input:not([type='checkbox']),
+.ex-grid textarea,
+.ex-grid select,
+.ex-form select {
+  width: 100%;
+  min-width: 0;
+}
+.ex-grid textarea {
+  resize: vertical;
+}
+.ex-meta summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.ex-meta details > :not(summary) {
+  margin-top: 10px;
+}
+.ex-meta [data-custom] input {
+  flex: 1 1 95px;
+  min-width: 0;
+}
+.ex-end {
+  align-self: flex-end;
+}
+.ex-group {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.ex-form .row,
+.ex-meta .row {
+  flex-wrap: wrap;
+}
+.ex-form :is([data-tags], [data-work], [data-detail], [data-result]),
+.ex-actions {
+  overflow-wrap: anywhere;
+}
+.ex-form [data-result] {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.ex-form [data-result] :is(video, audio, img) {
+  width: 100%;
+  max-height: 36vh;
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--bg);
+}
+.ex-form progress {
+  min-width: 60px;
+  height: 10px;
+  accent-color: var(--accent);
+}
+.ex-form [data-percent] {
+  font-variant-numeric: tabular-nums;
+}
+.ex-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+.ex-error:empty {
+  display: none;
+}
+@media (max-width: 470px) {
+  .ex-form fieldset > .row:first-child .field {
+    flex-basis: 100%;
+  }
+  .ex-form [data-tags] .row {
+    flex-basis: 100%;
+  }
+  .ex-actions strong {
+    flex-basis: 100%;
+  }
+  .ex-grid {
+    gap: 10px;
+  }
+}

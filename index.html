@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14161a">
+<meta name="description" content="Fusideo • On-device video and audio editing, spatial mixing and batch workflows">
+<meta property="og:image" content="Fusideo-Cover.png">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob: data:; worker-src blob: 'self'; connect-src blob: data:; form-action 'none'; object-src 'none'">
+<title>Fusideo · v0.01</title>
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="timeline.css">
+<link rel="stylesheet" href="effects.css">
+<link rel="stylesheet" href="audio.css">
+<link rel="stylesheet" href="poster.css">
+<link rel="stylesheet" href="rules.css">
+<link rel="stylesheet" href="workflows.css">
+<link rel="stylesheet" href="export.css">
+</head>
+<body>
+<div id="startup" role="status" aria-label="Opening Fusideo"><img alt="Fusideo" src="Fusideo-Cover.png"><progress></progress></div>
+<header id="top">
+<button class="brand ghost" data-do="about" title="About Fusideo"><img alt="" src="mark.svg"><b>Fusideo</b></button>
+<span class="divider"></span>
+<button id="projectButton" data-do="project" class="ghost" title="Project menu"><span id="projectName">Pacific Drift</span><i data-i="chevron-down"></i></button>
+<button data-do="save" class="icon ghost small-hide" title="Save project (Ctrl+S)"><i data-i="save"></i></button>
+<nav id="dest">
+<button data-do="edit" class="active"><i data-i="clapperboard"></i><span>Edit</span></button>
+<button data-do="mixer"><i data-i="sliders-vertical"></i><span>Mixer</span></button>
+<button data-do="poster"><i data-i="image"></i><span>Thumbnail</span></button>
+<button data-do="flows"><i data-i="workflow"></i><span>Workflows</span></button>
+</nav>
+<div class="row end">
+<button class="ghost" data-do="layout" title="Workspace layout & profiles"><i data-i="panels-top-left"></i><span id="layoutName">Studio</span><i data-i="chevron-down"></i></button>
+<button class="icon ghost small-hide" data-do="settings" title="Project settings"><i data-i="settings"></i></button>
+<button data-do="export" class="primary"><i data-i="upload" ></i><span>Export</span></button>
+</div>
+</header>
+<main id="workspace" inert>
+<div id="desk">
+<section id="library" class="pane">
+<div class="rail" id="rail"></div>
+<div class="bin">
+<div id="libraryHead" class="pane-title" data-pane="library" draggable="true">
+<strong class="grow" id="binName">Media</strong>
+<div class="joined"><button data-do="import"><i data-i="plus"></i>Import</button><button data-do="imports" title="More import options"><i data-i="chevron-down"></i></button></div>
+</div>
+<div id="binTools"></div><div id="binList"></div>
+</div>
+</section>
+<section id="monitor" class="pane">
+<div class="pane-title" data-pane="monitor" draggable="true">
+<strong class="grow">Preview</strong>
+<button class="ghost" id="res" data-do="settings" title="Project resolution"></button>
+<button data-do="moveLayer" title="Drag selected layer on the preview" class="icon ghost" id="moveLayer"><i data-i="move"></i></button>
+<span class="divider"></span>
+<select id="zoom" title="Viewer magnification"><option value="1">Fit</option><option value="0.5">50%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option><option value="4">400%</option></select>
+<button class="icon ghost" data-do="full" title="Full screen"><i data-i="maximize"></i></button>
+</div>
+<div id="screen"><canvas id="picture" width="1280" height="720" aria-label="Timeline preview"></canvas><button id="emptyImport" hidden data-do="import">Import media</button></div>
+<div id="transport"><div class="row times"><button id="time" data-do="jump" title="Go to time"></button><span>/</span><time id="total"></time></div>
+<div class="row player">
+<button data-do="start" class="ghost" title="Go to beginning"><i data-i="skip-back"></i></button>
+<button data-do="prev" class="ghost" title="Previous frame"><i data-i="step-back"></i></button>
+<button id="play" data-do="play" title="Play / Pause (Space)"><i data-i="play"></i></button>
+<button data-do="next" class="ghost" title="Next frame"><i data-i="step-forward"></i></button>
+<button data-do="end" class="ghost" title="Go to end"><i data-i="skip-forward"></i></button>
+</div>
+<div class="row rightControls">
+<button data-do="loop" class="ghost" title="Loop playback"><i data-i="repeat"></i></button>
+<button data-do="ab" class="ghost" title="Playback speed and A/B range"><i data-i="ellipsis"></i></button>
+<button data-do="volume" class="ghost" title="Monitor output"><i data-i="volume-2"></i></button>
+</div></div>
+</section>
+<section id="inspector" class="pane">
+<div class="pane-title" data-pane="inspector" draggable="true">
+<strong class="grow">Inspector</strong>
+<button id="clipMenu" class="ghost icon" data-do="clipMenu" title="Clip operations"><i data-i="ellipsis"></i></button>
+</div>
+<div class="tabbar" id="tabs"></div><div id="inspect"></div>
+</section>
+<div class="splitter" id="leftSplit"></div><div class="splitter" id="rightSplit"></div>
+</div>
+<div id="vertSplit"></div>
+<section class="pane" id="timeline"></section>
+</main>
+<nav id="mobileTabs"></nav>
+<div id="toast" role="status" hidden></div>
+<input hidden type="file" id="files" multiple accept="video/*,audio/*,image/*,.srt,.vtt,.mkv,.mov,.flac,.opus">
+<input hidden type="file" id="folder" multiple webkitdirectory>
+<input hidden type="file" id="openProject" accept=".fusideo,.json,.zip">
+<script src="vendor/icons.js"></script><script src="vendor/media.js"></script>
+<script src="sample.js"></script><script src="core.js"></script>
+<script src="audio.js"></script><script src="effects.js"></script>
+<script src="timeline.js"></script><script src="rules.js"></script>
+<script src="poster.js"></script><script src="export.js"></script><script src="workflows.js"></script>
+<script src="projects.js"></script><script src="playback.js"></script>
+<script src="workspace.js"></script><script src="inspector.js"></script><script src="library.js"></script>
+<script src="proxy.js"></script><script src="editor.js"></script>
+</body></html>

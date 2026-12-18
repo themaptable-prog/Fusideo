@@ -1,0 +1,259 @@
+/* Keyframes and effect stack */
+.ef {
+  container-type: inline-size;
+  padding-bottom: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.ef .ef-row,
+.ef-graph-head,
+.ef-stacks .ef-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ef .ef-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 7px;
+  padding: 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.ef-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 30px 18px;
+  text-align: center;
+  max-width: 32ch;
+  line-height: 1.6;
+  margin-inline: auto;
+}
+.ef .grow,
+.ef-stacks .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ef select,
+.ef input {
+  width: 100%;
+  min-width: 0;
+}
+.ef button.icon {
+  padding: 0;
+  height: 26px;
+  width: 25px;
+  min-height: 0;
+  flex: none;
+}
+.ef button:disabled {
+  opacity: 0.36;
+}
+.ef button.ghost {
+  color: var(--muted);
+}
+.ef button.ghost:hover {
+  color: var(--text);
+}
+.ef button.ef-on {
+  color: var(--accent);
+}
+.ef button.ef-on[data-ef='star'] svg {
+  fill: currentColor;
+}
+.ef-item {
+  border-bottom: 1px solid var(--line);
+}
+.ef .ef-head {
+  gap: 1px;
+  padding: 6px 9px;
+}
+.ef .ef-head strong {
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.ef .ef-head strong.muted {
+  opacity: 0.6;
+}
+.ef .ef-head button.grow {
+  justify-content: flex-start;
+  gap: 4px;
+  padding-inline: 4px;
+}
+.ef .ef-open .ef-head {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.ef [data-ef='delete']:hover {
+  color: var(--danger);
+}
+.ef-edit {
+  padding: 10px 12px 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.ef-edit small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ef-fields {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.ef-fields label {
+  display: flex;
+  gap: 4px;
+  flex-direction: column;
+  min-width: 0;
+}
+.ef-fields label span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ef-edit input[type='number'] {
+  font-size: 12px;
+  padding-inline: 7px;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+.ef-edit input[type='number']::-webkit-inner-spin-button,
+.ef-edit input[type='number']::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.ef-graph-head {
+  border-top: 1px solid var(--line);
+  padding-top: 11px;
+  margin-top: 4px;
+}
+.ef-graph {
+  position: relative;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.ef-graph canvas {
+  display: block;
+  width: 100%;
+  height: 84px;
+  cursor: crosshair;
+  touch-action: none;
+}
+.ef-graph i {
+  position: absolute;
+  top: 0;
+  left: calc(8px + (100% - 16px) * var(--ef-t));
+  width: 1px;
+  height: 100%;
+  background: var(--text);
+  opacity: 0.8;
+  pointer-events: none;
+}
+.ef-param {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(80px, auto) minmax(30px, 1fr) 58px;
+  gap: 8px;
+}
+.ef-param button.ghost {
+  font-size: 12px;
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 0;
+}
+.ef-param input[type='range'] {
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  accent-color: var(--accent);
+}
+@container (max-width: 235px) {
+  .ef .ef-row {
+    gap: 1px;
+  }
+  .ef .ef-param {
+    grid-template-columns: minmax(56px, 1fr) 60px;
+    gap: 3px;
+  }
+  .ef .ef-param input[type='range'] {
+    grid-row: 2;
+    grid-column: span 2;
+  }
+  .ef .ef-head button.icon {
+    width: 22px;
+  }
+  .ef-edit {
+    padding-inline: 7px;
+  }
+  .ef button.icon {
+    width: 23px;
+  }
+}
+.ef-scopes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.ef-scopes canvas {
+  width: 100%;
+  height: min(28vh, 265px);
+  display: block;
+  background: #0b0e12;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.ef-scopes .ef-row,
+.ef-scrub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ef-scopes .ef-row {
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ef-scopes .muted {
+  font-size: 12px;
+}
+.ef-scrub {
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.ef-scrub input {
+  flex: 1 1 145px;
+  min-width: 80px;
+}
+@media (max-width: 580px) {
+  .ef-scopes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ef-scopes canvas {
+    height: auto;
+    aspect-ratio: 16/9;
+  }
+}
+.ef button.ef-stabilise {
+  width: calc(100% - 24px);
+  margin: 8px 12px;
+  background: var(--raised);
+  color: var(--text);
+}
+.ef-progress {
+  width: 100%;
+  accent-color: var(--accent);
+}

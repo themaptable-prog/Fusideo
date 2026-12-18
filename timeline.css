@@ -1,0 +1,740 @@
+/* Fusideo timeline */
+.ft {
+  --ft-label: var(--timeline-label, clamp(13.9rem, 14vw, 18rem));
+  --ft-ruler: 33px;
+  --ft-track: color-mix(in srgb, var(--bg), var(--raised) 36%);
+  display: flex;
+  flex-flow: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  user-select: none;
+  background: var(--panel);
+  color: var(--text);
+  container-type: size;
+  overflow: hidden;
+}
+.ft button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  width: 27px;
+  height: 27px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: min(var(--radius, 5px), 8px);
+  touch-action: manipulation;
+}
+.ft button:hover,
+.ft button:focus-visible {
+  color: var(--text);
+  background: color-mix(in srgb, var(--line) 70%, transparent);
+}
+.ft button[aria-pressed='true'],
+.ft .ft-marked {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.ft button.ft-current {
+  background: var(--accent);
+  color: var(--ink);
+}
+.ft button[data-action='delete']:hover {
+  color: var(--danger);
+}
+.ft-tools,
+.ft-controls,
+.ft-nav,
+.ft-add,
+.ft-track,
+.ft-ruler,
+.ft-timer,
+.ft-track-name,
+.ft-zoom {
+  display: flex;
+  align-items: center;
+}
+.ft-tools {
+  flex: none;
+  padding: 7px 14px;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--line);
+}
+.ft-tools button {
+  height: 30px;
+  width: 31px;
+  color: var(--text);
+}
+.ft-tools .ft-gap {
+  width: 1px;
+  margin: 0 6px;
+  height: 18px;
+  background: var(--line);
+  flex: none;
+}
+.ft-zoom {
+  margin-left: auto;
+  gap: 6px;
+}
+.ft-zoom input[type='range'] {
+  appearance: none;
+  accent-color: var(--accent);
+  min-width: 0;
+  width: clamp(72px, 9vw, 148px);
+  padding: 0;
+  margin: 0;
+  height: 22px;
+  cursor: ew-resize;
+  border: 0;
+  background: transparent;
+}
+.ft-zoom input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  background: linear-gradient(to right, var(--accent) var(--ft-amount, 0%), var(--line) var(--ft-amount, 0%));
+  border-radius: 5px;
+}
+.ft-zoom input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.ft-zoom input[type='range']::-moz-range-track {
+  background: var(--line);
+  height: 3px;
+}
+.ft-zoom input[type='range']::-moz-range-progress {
+  background: var(--accent);
+  height: 3px;
+}
+.ft-zoom input[type='range']::-moz-range-thumb {
+  background: var(--text);
+  border: 0;
+  width: 11px;
+  height: 11px;
+}
+.ft-zoom button {
+  color: var(--muted);
+}
+.ft-zoom .ft-fit {
+  color: var(--text);
+  margin-left: 3px;
+}
+.ft-timer {
+  justify-content: center;
+  font:
+    500 1.08rem/1.2 ui-monospace,
+    'SFMono-Regular',
+    Consolas,
+    monospace;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  width: var(--ft-label);
+  height: 100%;
+  flex: none;
+}
+.ft-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.ft-ruler,
+.ft-nav {
+  width: 100%;
+  flex: none;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  height: var(--ft-ruler);
+}
+.ft-scale,
+.ft-map,
+.ft-lane {
+  height: 100%;
+  min-width: 0;
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+}
+.ft-scale,
+.ft-map {
+  cursor: pointer;
+  touch-action: none;
+}
+.ft-scale canvas,
+.ft-map canvas,
+.ft-audio canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ft .ft-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 14px;
+  width: 11px;
+  border-radius: 2px;
+  background: var(--ft-mark, #f4bd62);
+  transform: translateX(-50%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 77%, 0 100%);
+  cursor: ew-resize;
+}
+.ft .ft-marker:hover {
+  background: var(--text);
+}
+.ft-tracks {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background-color: var(--bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) var(--bg);
+  position: relative;
+}
+.ft-track {
+  height: var(--ft-h, 54px);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  background: var(--ft-track);
+}
+.ft-track + .ft-audio-track:not(.ft-audio-track + .ft-audio-track) {
+  box-shadow: inset 0 1px var(--line);
+}
+.ft-head,
+.ft-add {
+  flex: none;
+  width: var(--ft-label);
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  height: 100%;
+  padding: 0 7px 0 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+.ft-head .ft-track-name {
+  flex: 1;
+  width: auto;
+  height: 100%;
+  min-width: 0;
+  gap: 8px;
+  justify-content: flex-start;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 0.93rem;
+  font-weight: 500;
+  text-align: left;
+}
+.ft-head .ft-track-name svg {
+  color: var(--ft-color);
+  flex: none;
+}
+.ft-track-name span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ft-controls {
+  gap: 2px;
+  flex: none;
+}
+.ft-controls button {
+  width: 22px;
+  height: 24px;
+}
+.ft-controls button:hover {
+  color: var(--text);
+}
+.ft-controls .ft-toggle-lock {
+  opacity: 0.75;
+}
+.ft-controls button[aria-pressed='true'] {
+  opacity: 1;
+}
+.ft-controls button.ft-on[aria-pressed='true'] {
+  color: var(--ft-color);
+}
+.ft-head:has(.ft-on) {
+  box-shadow: inset 2px 0 var(--ft-color);
+}
+.ft-lane {
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.ft-track.ft-locked .ft-lane {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 8px,
+    color-mix(in srgb, var(--text) 4%, transparent) 8px 12px
+  );
+}
+.ft-track.ft-locked .ft-piece {
+  cursor: default;
+  opacity: 0.67;
+}
+.ft-piece {
+  position: absolute;
+  inset-block: 4px;
+  border-radius: min(var(--radius, 5px), 8px);
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ft-color) 30%, #141924);
+  color: color-mix(in srgb, var(--ft-color) 36%, white);
+  cursor: grab;
+  min-width: 2px;
+  touch-action: none;
+  isolation: isolate;
+}
+.ft-piece::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ft-color) 55%, transparent);
+  pointer-events: none;
+  z-index: 3;
+}
+.ft-piece:hover::after {
+  box-shadow: inset 0 0 0 1px var(--ft-color);
+}
+.ft-piece.ft-selected::after {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.ft-piece.ft-selected {
+  z-index: 2;
+}
+.ft-piece.ft-grabbed {
+  opacity: 0.83;
+  cursor: grabbing;
+  z-index: 4;
+}
+.ft-piece.ft-inactive {
+  opacity: 0.55;
+}
+.ft-piece.ft-leftcut {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.ft-piece.ft-rightcut {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.ft-clip-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  height: 21px;
+  padding-inline: 9px;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 0.9rem;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  pointer-events: none;
+  z-index: 1;
+}
+.ft-clip-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ft-clip-label svg {
+  flex: none;
+  opacity: 0.9;
+}
+.ft-text .ft-clip-label {
+  height: 100%;
+  font-size: 0.93rem;
+}
+.ft-note {
+  background: #0004;
+  padding: 2px 4px;
+  font-size: 10px;
+  border-radius: 3px;
+  line-height: 1.1;
+  font-weight: 500;
+}
+.ft-frames,
+.ft-audio {
+  position: absolute;
+  inset: 21px 1px 1px;
+  display: flex;
+  overflow: hidden;
+  pointer-events: none;
+  background-repeat: repeat-x;
+  background-size: auto 100%;
+}
+.ft-frames img,
+.ft-still {
+  object-fit: cover;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  pointer-events: none;
+}
+.ft-audio {
+  inset: 19px 1px 2px;
+  background-color: #05102128;
+}
+.ft-muted-span {
+  position: absolute;
+  pointer-events: none;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(-45deg, #090e1880 0 3px, #090e184a 3px 6px);
+  border-left: 1px solid #ffffff4d;
+  border-right: 1px solid #ffffff4d;
+}
+.ft-trim {
+  width: min(20%, 9px);
+  top: 0;
+  bottom: 0;
+  position: absolute;
+  z-index: 4;
+  background: transparent;
+  cursor: ew-resize;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.ft-trim-l {
+  left: 0;
+}
+.ft-trim-r {
+  right: 0;
+}
+.ft-piece:hover .ft-trim {
+  background: color-mix(in srgb, var(--accent) 75%, transparent);
+}
+.ft-piece:hover .ft-trim::after {
+  content: '';
+  width: 2px;
+  height: 35%;
+  border-radius: 3px;
+  background: var(--ink);
+}
+.ft-cut .ft-piece,
+.ft-cut .ft-trim {
+  cursor: crosshair;
+}
+.ft-guides {
+  position: absolute;
+  inset: 0 0 0 var(--ft-label);
+  z-index: 6;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ft-head-line,
+.ft-drop-line {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 1.5px;
+  background: var(--accent);
+  z-index: 3;
+}
+.ft-head-line::before {
+  position: absolute;
+  content: '';
+  width: 14px;
+  height: 15px;
+  inset: 0 0 auto -6.25px;
+  background: var(--accent);
+  border-radius: 2px;
+  clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
+}
+.ft-drop-line {
+  background: var(--text);
+  opacity: 0.8;
+  width: 1px;
+}
+.ft-drag-tag {
+  position: absolute;
+  top: 2px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--ink);
+  font:
+    500 12px ui-monospace,
+    monospace;
+  z-index: 4;
+}
+.ft-ab {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  height: 100%;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  border-inline: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  border-top: 2px solid var(--accent);
+}
+.ft-hovered .ft-lane {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+.ft-nav {
+  height: 27px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  gap: 0;
+}
+.ft-add {
+  justify-content: flex-start;
+  gap: 4px;
+}
+.ft-add button {
+  width: auto;
+  gap: 5px;
+  font-weight: 500;
+  font-size: 0.93rem;
+  height: 22px;
+}
+.ft-map {
+  margin-block: 4px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--bg);
+}
+.ft-window {
+  position: absolute;
+  inset-block: 0;
+  height: 100%;
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  border-radius: 4px;
+  cursor: grab;
+  min-width: 4px;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--muted) 55%, transparent),
+    0 0 0 3000px #080a104f;
+}
+.ft-window div {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(35%, 14px);
+  cursor: ew-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ft-window div::before {
+  content: '';
+  width: 2px;
+  height: 8px;
+  background: var(--muted);
+  border-radius: 2px;
+}
+.ft-window div:first-child {
+  left: 0;
+}
+.ft-window div:last-child {
+  right: 0;
+}
+.ft-window:hover,
+.ft-window:active {
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 0 0 3000px #080a104f;
+}
+.ft-map-needle {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 100%;
+  background: var(--accent);
+  pointer-events: none;
+}
+.ft-dialog {
+  display: grid;
+  gap: 10px;
+}
+.ft-dialog .ft-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ft-dialog .ft-line button {
+  flex: 1 1 auto;
+}
+.ft-dialog .ft-label {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+}
+.ft-dialog input {
+  min-width: 0;
+  width: 100%;
+}
+.ft-dialog input[type='color'] {
+  height: 36px;
+  padding: 4px;
+}
+.ft-dialog .ft-line label {
+  flex: 1 1 auto;
+}
+.ft-dialog button[data-remove] {
+  color: var(--danger);
+}
+.ft-basic .ft-advanced {
+  display: none;
+}
+@container (min-width: 1550px) {
+  .ft-head {
+    padding-inline: 16px 12px;
+  }
+  .ft-controls {
+    gap: 4px;
+  }
+  .ft-controls button {
+    width: 24px;
+  }
+  .ft-head .ft-track-name {
+    font-size: 1rem;
+  }
+}
+@container (max-width: 960px) {
+  .ft-body,
+  .ft-nav {
+    --ft-label: 142px;
+  }
+  .ft-head,
+  .ft-add {
+    padding-inline: 8px 5px;
+  }
+  .ft-controls {
+    gap: 0;
+  }
+  .ft-head .ft-track-name {
+    gap: 4px;
+  }
+  .ft-controls .ft-toggle-solo {
+    display: none;
+  }
+  .ft-tools {
+    gap: 1px;
+    padding-inline: 6px;
+  }
+  .ft-tools .ft-gap {
+    margin-inline: 4px;
+  }
+}
+@container (max-width: 720px) {
+  .ft-body,
+  .ft-nav {
+    --ft-label: 117px;
+  }
+  .ft-timer {
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+  .ft-controls .ft-toggle-lock,
+  .ft-tools .ft-optional:not(.ft-current) {
+    display: none;
+  }
+  .ft-zoom {
+    gap: 0;
+  }
+  .ft-zoom input[type='range'] {
+    width: 64px;
+  }
+  .ft-head .ft-track-name {
+    gap: 4px;
+  }
+  .ft-head .ft-track-name span {
+    font-size: 11px;
+  }
+  .ft-add button {
+    font-size: 11px;
+  }
+  .ft-clip-label {
+    font-size: 11px;
+    padding: 0 6px;
+    gap: 4px;
+  }
+}
+@container (max-width: 480px) {
+  .ft-body,
+  .ft-nav {
+    --ft-label: 98px;
+  }
+  .ft-timer {
+    font-size: 11px;
+  }
+  .ft-head .ft-track-name svg,
+  .ft-tools .ft-gap,
+  .ft-zoom input[type='range'] {
+    display: none;
+  }
+  .ft-tools {
+    gap: 0;
+    padding-block: 4px;
+  }
+  .ft-tools button {
+    width: 30px;
+    height: 32px;
+  }
+  .ft-nav {
+    height: 30px;
+  }
+  .ft-map {
+    height: 20px;
+  }
+  .ft-head {
+    padding-inline: 5px 2px;
+  }
+  .ft-add {
+    padding-inline: 5px;
+  }
+  .ft-controls button {
+    width: 21px;
+  }
+}
+@container (max-height: 300px) {
+  .ft-tools {
+    padding-block: 4px;
+  }
+  .ft-body {
+    --ft-ruler: 29px;
+  }
+  .ft-clip-label {
+    height: 18px;
+  }
+  .ft-frames {
+    top: 18px;
+  }
+  .ft-audio {
+    top: 17px;
+  }
+}
+@media (pointer: coarse) {
+  .ft-trim {
+    width: min(22%, 16px);
+  }
+  .ft-nav {
+    height: 31px;
+  }
+  .ft-map {
+    height: 22px;
+  }
+}
