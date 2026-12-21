@@ -116,7 +116,7 @@
   screen.ondblclick = () => F.toggleScreen();
   F.toggleScreen = async () => {
     const mon = $('monitor');
-    if (document.fullscreenElement) return document.exitFullscreen();
+    if (mon.ownerDocument.fullscreenElement) return mon.ownerDocument.exitFullscreen();
     if (mon.classList.contains('cinema')) return mon.classList.remove('cinema');
     try {
       await mon.requestFullscreen();
@@ -170,6 +170,7 @@
     const t = Math.min(F.t, Math.max(0, F.duration() - 1 / p.fps / 2));
     F.fx.paint(p, canvas, t, source);
     audioMonitor(p, t);
+    F.dock?.tick();
     $('time').textContent = F.time(F.t);
     $('total').textContent = F.time(F.duration());
     $('emptyImport').hidden = p.clips.length > 0;
@@ -246,6 +247,7 @@
         const next = Math.min(at + Math.max(2, F.rate * 2), end);
         const buffer = await F.sound.render(F.p, at, next, { channels, rate: audio.sampleRate });
         if (seq !== id) return;
+        F.sound.observePlayback?.(buffer, at);
         const node = audio.createBufferSource();
         node.buffer = buffer;
         node.playbackRate.value = F.rate;
@@ -299,7 +301,7 @@
     );
     body.querySelector('[type=range]').oninput = (e) => {
       gain.gain.value = F.volume = +e.target.value;
-      document.querySelector('[data-do=volume]').innerHTML = icon(F.volume ? 'volume-2' : 'volume-x');
+      $('volumeButton').innerHTML = icon(F.volume ? 'volume-2' : 'volume-x');
     };
     body.querySelector('[type=checkbox]').onchange = (e) => {
       F.pause();

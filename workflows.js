@@ -107,7 +107,13 @@
     checkPeak: false,
     checkSilent: false,
   });
-  let editor, root, job, lastJob;
+  let editor, job, lastJob;
+  const mounts = new Set();
+  let page = 'builder';
+  let setupPending = false;
+  const running = () => !!(job?.running || setupPending);
+  const visible = () => [...mounts].filter((host) => host.isConnected);
+  const view = () => visible().find((host) => host.dataset.fdKind === 'workflows');
   const draft = () => ({
     recipe: { name: 'New workflow', id: '', stages: [stage()] },
     index: -1,
@@ -120,6 +126,26 @@
     report: true,
     recovery: true,
   });
+  const starters = {
+    'quick:video': {
+      name: 'Video for sharing',
+      steps: [{ type: 'edit', output: 'mp4', resolution: 'hd', mbps: 3 }],
+    },
+    'quick:sound': { name: 'Extract MP3 audio', steps: [{ type: 'edit', output: 'mp3' }] },
+    'quick:thumb': { name: 'Choose cover images', steps: [{ type: 'poster', thumbMode: 'auto', jpeg: true }] },
+    'quick:copy': {
+      name: 'Make numbered copies',
+      steps: [{ type: 'organise', output: 'copy', pattern: '{sequence:03}_{name}', folder: 'Copies' }],
+    },
+    'quick:pair': {
+      name: 'Pair audio and convert',
+      steps: [
+        { type: 'mix', match: 'stem' },
+        { type: 'edit', output: 'mp4' },
+      ],
+    },
+  };
+  const starterOptions = Object.fromEntries(Object.entries(starters).map(([id, value]) => [id, value.name]));
   function treatment(clip) {
     const excluded = [
       'id',
@@ -149,7 +175,7 @@
   }
   function open(clip) {
     F.pause();
-    if (root?.isConnected) return;
+    if (clip && running()) return F.toast('Finish this run before capturing another clip.');
     if (!editor || (clip && !job?.running)) editor = draft();
     if (clip && !job?.running) {
       job = null;
@@ -158,27 +184,59 @@
       editor.selected = new Set([clip.assetId].filter(Boolean));
     }
     for (const id of editor.selected) if (!F.asset(id)) editor.selected.delete(id);
-    root = F.dialog('Workflows', '<div class="fw"></div>', { wide: true });
-    root.addEventListener('click', (evt) => {
-      const action = evt.target.closest('[data-act]');
-      if (action) act(action.dataset.act, action).catch((e) => F.toast(e.message));
-    });
-    root.addEventListener('change', (event) => change(event.target));
-    root.addEventListener('input', (event) => change(event.target, true));
-    if (job) status();
-    else build();
+    const active = visible().find((host) => host.closest('dialog') && host.dataset.fdKind === 'workflows');
+    if (clip) page = 'builder';
+    if (!active && (!clip || !view()?.getClientRects().length)) {
+      const modal = F.dialog('Workflows', '', { wide: true });
+      const dispose = mount(modal, 'workflows', 'professional', true);
+      modal.addEventListener('dispose', dispose);
+    }
+    renderAll(true);
   }
-  const view = () => root?.querySelector('.fw');
   const stages = () => editor.recipe.stages;
   const current = () => stages()[editor.index];
   const selected = () => [...editor.selected].map((id) => F.asset(id)).filter(Boolean);
   function build(keep = false) {
-    if (!root?.isConnected) return;
-    const el = view();
+    page = 'builder';
+    renderAll(keep);
+  }
+  function drawBuilder(el, keep) {
     const scroll = keep ? el.querySelector('.fw-body')?.scrollTop : 0;
     const navScroll = el.querySelector('.fw-nav')?.scrollTop;
     const r = editor.recipe;
     const saved = recipes();
+    if (el.dataset.fdDetail === 'simple' && !el.expanded) {
+      el.innerHTML =
+        '<label class="field">Choose a workflow<select data-mode="load">' +
+        options(
+          {
+            '': r.id ? 'New workflow' : r.name,
+            ...starterOptions,
+            ...Object.fromEntries(saved.map((w) => [w.id, w.name])),
+          },
+          r.id
+        ) +
+        '</select></label>' +
+        row(
+          note(
+            r.name +
+              ' · ' +
+              stages()
+                .map((s) => s.name)
+                .join(' → ')
+          ) + button('expandEditor', 'Edit stages', 'settings-2')
+        ) +
+        '<div class="fw-body fw-easy">' +
+        sources() +
+        '</div>' +
+        '<div class="fw-foot">' +
+        button('zip', 'Use ZIP', 'archive') +
+        button('destination', editor.destination?.name || 'Choose folder', 'folder') +
+        button('review', 'Review batch', 'list-checks', 'primary') +
+        '</div>';
+      if (scroll) el.querySelector('.fw-body').scrollTop = scroll;
+      return;
+    }
     const nav = stages()
       .map(
         (s, i) =>
@@ -186,7 +244,7 @@
       )
       .join('');
     el.innerHTML = `<div class="fw-head">
-      <select aria-label="Load workflow" data-mode="load">${options({ '': 'New workflow', ...Object.fromEntries(saved.map((w) => [w.id, w.name])) }, r.id)}</select>
+      <select aria-label="Load workflow" data-mode="load">${options({ '': r.id ? 'New workflow' : r.name, ...starterOptions, ...Object.fromEntries(saved.map((w) => [w.id, w.name])) }, r.id)}</select>
       <input aria-label="Workflow name" data-mode="name" value="${esc(r.name)}" maxlength="90">
       ${button('save', 'Save', 'save') + tool('copyRecipe', 'copy-plus', 'Save a copy') + tool('new', 'file-plus', 'Start new') + tool('trash', 'trash-2', 'Delete saved workflow') + tool('import', 'folder-open', 'Import workflow JSON') + tool('export', 'download', 'Export workflow JSON')}
     </div>
@@ -437,7 +495,11 @@
       if (key === 'preset' || key === 'template') delete s[key + 'Data'];
       if (key === 'coverVideo' && v && !['mp4', 'webm'].includes(s.output)) s.output = 'mp4';
       s[key] = v;
-      if (key === 'name') view().querySelector('.fw-current strong').textContent = s.name;
+      if (key === 'name')
+        for (const host of mounts) {
+          const label = host.querySelector('.fw-current strong');
+          if (label) label.textContent = s.name;
+        }
       if (!live) {
         if (['match', 'mapping', 'sound', 'offset', 'type', 'image', 'thumbMode'].includes(key))
           editor.matches = {};
@@ -447,6 +509,8 @@
     }
     if (mode === 'name') {
       editor.recipe.name = input.value;
+      const selectedOption = input.closest('.fw')?.querySelector('select[data-mode=load] option:checked');
+      if (selectedOption && !selectedOption.value) selectedOption.textContent = input.value || 'New workflow';
       return;
     }
     if (live) return;
@@ -456,7 +520,10 @@
     }
     if (mode === 'load') {
       const r = recipes().find((r) => r.id === input.value);
-      editor.recipe = r || draft().recipe;
+      const starter = Object.hasOwn(starters, input.value) ? starters[input.value] : null;
+      editor.recipe = starter
+        ? { id: '', name: starter.name, stages: starter.steps.map((step) => ({ ...stage(step.type), ...step })) }
+        : r || draft().recipe;
       editor.matches = {};
       editor.index = -1;
       build();
@@ -474,7 +541,7 @@
       if (pair) m.soundId = input.value;
       if (offset) m.offset = +input.value;
       if (poster) m.imageId = input.value;
-      review(true);
+      renderAll(true);
     }
   }
   function freezeRecipe(recipe) {
@@ -834,6 +901,7 @@
     const audio = F.asset(pair.soundId),
       p = state.p;
     if (!audio) throw new Error(pair.ambiguous ? 'Choose between matching tracks.' : 'Pair an audio file.');
+    if (audio.offline || !audio.file) throw new Error('Relink ' + audio.name + ' to use this soundtrack.');
     const from = Math.max(0, -pair.offset),
       start = Math.max(0, pair.offset),
       end = state.type === 'image' ? audio.duration - from + start : F.duration(p);
@@ -1038,7 +1106,12 @@
       F.toast('Select at least one source file');
       return;
     }
-    const offset = keep ? view().querySelector('.fw-cards')?.scrollTop : 0;
+    page = 'review';
+    renderAll(keep);
+  }
+  function drawReview(el, keep) {
+    const assets = selected();
+    const offset = keep ? el.querySelector('.fw-cards')?.scrollTop : 0;
     let warnings = 0;
     const cards = assets
       .map((a, index) => {
@@ -1076,7 +1149,7 @@
         return `<div class="fw-card">${head(keyOf(a))}${lines}</div>`;
       })
       .join('');
-    view().innerHTML =
+    el.innerHTML =
       head(
         'Review ' + assets.length + ' file' + (assets.length === 1 ? '' : 's'),
         `<span class="fw-detail">${esc(editor.destination?.name || 'ZIP download')}</span>`
@@ -1088,7 +1161,7 @@
         ${warnings ? `<span class="fw-bad">${warnings} item(s) need review</span>` : ''}`) +
       `<div class="fw-cards">${cards}</div>` +
       `<div class="fw-foot">${button('builder', 'Edit stages', 'settings-2')}<span class="fw-spacer"></span>${button('sample', 'Test first in ZIP', 'test-tube-diagonal')}${button('start', 'Run batch', 'play', 'primary')}</div>`;
-    if (offset) view().querySelector('.fw-cards').scrollTop = offset;
+    if (offset) el.querySelector('.fw-cards').scrollTop = offset;
   }
   // Compare 20 ms RMS windows. Positive offsets place the second recording later.
   function envelope(buffer) {
@@ -1139,7 +1212,7 @@
     }
     if (score < 0.4) throw new Error('No clear match within ±30 seconds. Set the offset manually.');
     editor.matches[token] = { ...editor.matches[token], offset: delta };
-    review(true);
+    renderAll(true);
     F.toast('Suggested offset ' + delta + 's · preview to check sync');
   }
   async function preview(index, i) {
@@ -1343,10 +1416,12 @@
     const pending = [];
     const signal = run.abort.signal;
     const onProgress = (value) => {
-      const el = view()?.querySelector('progress');
-      if (el)
-        el.value =
-          (run.index * run.items.length + run.cursor + value) / (run.items.length * run.recipe.stages.length);
+      const fraction =
+        (run.index * run.items.length + run.cursor + value) / (run.items.length * run.recipe.stages.length);
+      for (const host of mounts) {
+        const el = host.querySelector('progress[data-run]');
+        if (el) el.value = fraction;
+      }
     };
     let jpeg;
     if (!previous && s.type === 'check' && (s.checkPeak || s.checkSilent))
@@ -1427,7 +1502,16 @@
   }
 
   async function start(test) {
-    if (job?.running) return;
+    if (running()) return;
+    if (!selected().length) return F.toast('Choose source files before running.');
+    setupPending = true;
+    try {
+      await createJob(test);
+    } finally {
+      setupPending = false;
+    }
+  }
+  async function createJob(test) {
     const recipe = freezeRecipe(editor.recipe);
     const inputs = test ? selected().slice(0, 1) : selected();
     const hasMove = recipe.stages.some((s) => s.output === 'move');
@@ -1489,6 +1573,7 @@
       recovery: !!(!test && editor.destination && editor.recovery && !hasMove),
     };
     lastJob = job;
+    setupPending = false;
     checkpoint(job);
     return run(job);
   }
@@ -1649,7 +1734,7 @@
           Object.assign(item, { history: data.history, error: data.error, next: data.next });
           active.items.push(item);
         }
-        if (!modal.isConnected || !root?.isConnected) throw new Error('Closed.');
+        if (!modal.isConnected || !visible().length || running()) throw new Error('Closed.');
         job = lastJob = active;
         Object.assign(editor, {
           recipe: clone(active.recipe),
@@ -1692,6 +1777,7 @@
     if (active.running) return;
     active.running = true;
     active.abort = new AbortController();
+    status();
     const steps = active.recipe.stages;
     try {
       while (active.index < steps.length) {
@@ -1739,7 +1825,11 @@
       active.running = false;
       checkpoint(active);
       status();
-      if (!root?.isConnected)
+      if (
+        !visible().some(
+          (host) => ['workflows', 'queue'].includes(host.dataset.fdKind) && host.getClientRects().length
+        )
+      )
         F.toast(
           'Workflow ' +
             (active.pause ? 'paused' : active.stop ? 'stopped' : 'finished') +
@@ -1748,9 +1838,16 @@
     }
   }
   function status() {
-    if (!root?.isConnected || !job) return;
-    const active = job,
-      steps = job.recipe.stages,
+    if (!job) return;
+    const entered = page !== 'status';
+    page = 'status';
+    if (entered || !job.running) return renderAll(true);
+    for (const el of visible()) {
+      if (['queue', 'workflows', 'conflicts'].includes(el.dataset.fdKind)) renderDock(el);
+    }
+  }
+  function drawStatus(el, active) {
+    const steps = active.recipe.stages,
       count = active.items.length;
     const failures = active.items.filter((x) => x.error).length;
     const complete = active.index >= steps.length;
@@ -1794,18 +1891,19 @@
         button('cancel', 'Stop', 'square')
       );
     } else {
-      actions.push(button('builder', 'Edit workflow', 'settings-2'));
+      actions.push(
+        button(el.dataset.fdKind === 'workflows' ? 'builder' : 'openBuilder', 'Edit workflow', 'settings-2')
+      );
       if (complete || active.stop || failures) actions.push(button('log', 'Report', 'file-text'));
       if (failures) actions.push(button('retry', 'Retry failed', 'refresh-cw'));
       if (!complete) actions.push(button(active.stop ? 'retry' : 'resume', 'Resume', 'play', 'primary'));
       if (!active.destination && active.files.size)
         actions.push(button('download', 'Download ZIP', 'download', 'primary'));
     }
-    const el = view(),
-      offset = el.querySelector('.fw-cards')?.scrollTop;
+    const offset = el.querySelector('.fw-cards')?.scrollTop;
     el.innerHTML =
       head((active.test ? 'Test · ' : '') + active.name, `<span class="fw-ok">${subtitle}</span>`) +
-      `<div class="fw-summary">${esc(stageLine)}</div><progress value="${progress}" max="1"></progress>
+      `<div class="fw-summary">${esc(stageLine)}</div><progress data-run value="${progress}" max="1"></progress>
         <div class="fw-cards"><table class="fw-table"><thead><tr><th style="width:32%">Source</th><th style="width:21%">Status</th><th>Results</th></tr></thead><tbody>${lines}</tbody></table></div>` +
       note(
         active.destination
@@ -1855,5 +1953,742 @@
       active.packing = false;
     }
   }
-  F.flows = { open: () => open(), fromClip: (clip) => open(clip || F.clip()) };
+  // All docks edit one draft. A running batch uses an immutable snapshot of that draft.
+  function renderAll(keep = false, except) {
+    for (const el of visible()) if (el !== except) renderDock(el, keep);
+  }
+  function renderDock(el, keep = true) {
+    const kind = el.dataset.fdKind;
+    const scroll = keep ? el.scrollTop : 0;
+    const currentJob = job || lastJob;
+    if (kind === 'workflows') {
+      if (page === 'status' && job) drawStatus(el, job);
+      else if (page === 'review' && selected().length) drawReview(el, keep);
+      else drawBuilder(el, keep);
+    } else if (kind === 'rehearsal') {
+      el.innerHTML = rehearsal(el);
+    } else if (kind === 'queue') {
+      if (currentJob) drawStatus(el, currentJob);
+      else
+        el.innerHTML =
+          head('Ready to process') +
+          note(selected().length + ' selected · ' + stages().length + ' stages') +
+          row(
+            button('openBuilder', 'Choose workflow', 'workflow') +
+              (F.get('workflowRecovery', null) ? button('recover', 'Recover run', 'history') : '') +
+              (selected().length ? button('openReview', 'Review batch', 'list-checks', 'primary') : '')
+          );
+    } else {
+      el.innerHTML = running()
+        ? head('Batch in progress') +
+          note('The current run uses the reviewed settings.') +
+          (currentJob ? reportIssues(currentJob) : '')
+        : stageReport(el);
+    }
+    if (scroll) el.scrollTop = scroll;
+  }
+  // Rehearsal uses the planner and in-memory previews only. It has no queue or write operation.
+  function rehearsal(el) {
+    const inputs = selected();
+    const detail = el.dataset.fdDetail;
+    const targets = new Map();
+    const chains = inputs.map((file, n) => inspectItem(file, n));
+    const operations = stages();
+    let blocked = 0;
+    let repeated = 0;
+    for (const chain of chains) {
+      if (chain.some((plan) => plan.error)) blocked++;
+      for (const step of chain)
+        for (const path of step.paths || []) {
+          const key = path.toLowerCase();
+          if (targets.has(key)) repeated++;
+          targets.set(key, (targets.get(key) || 0) + 1);
+        }
+    }
+    const summary =
+      head(editor.recipe.name, '<span class="fw-ok">Preview only</span>') +
+      row(
+        button('timelineSelection', 'Use selected clips', 'film') +
+          button('refreshPlan', 'Recalculate', 'refresh-cw')
+      ) +
+      note(
+        'Rehearsal previews stay in memory. Existing destination files are checked only when a real batch writes its outputs.'
+      );
+    if (!inputs.length) return summary + note('Select clips on the timeline or choose inputs in Workflows.');
+    const all = Object.fromEntries(operations.map((step, i) => [i, i + 1 + '. ' + step.name]));
+    const focus = Object.hasOwn(all, el.stageFocus) ? el.stageFocus : '';
+    const summaryCounts =
+      inputs.length + ' sources · ' + operations.length + ' stages · ' + targets.size + ' distinct paths';
+    let result =
+      summary +
+      '<div class="fw-summary">' +
+      esc(summaryCounts) +
+      '</div>' +
+      row(
+        '<select aria-label="Rehearse stage" data-rehearse>' +
+          options({ '': 'All stages', ...all }, focus) +
+          '</select>' +
+          '<label class="fw-check"><input data-flagged type="checkbox" ' +
+          checked(el.onlyFlags) +
+          '>Issues only</label>'
+      ) +
+      note(
+        blocked +
+          ' blocked · ' +
+          repeated +
+          ' repeated paths · ' +
+          (editor.collision === 'fail' ? 'stop on collision' : 'add a number on collision')
+      );
+    let shown = 0;
+    operations.forEach((step, i) => {
+      if (focus !== '' && +focus !== i) return;
+      const rows = [];
+      inputs.forEach((a, n) => {
+        const chain = chains[n];
+        const plan = chain[i];
+        const conflicts = (plan?.paths || []).filter((path) => targets.get(path.toLowerCase()) > 1);
+        if (el.onlyFlags && !plan?.error && !conflicts.length) return;
+        const prior =
+          step.source === 'original'
+            ? null
+            : chain
+                .slice(0, i)
+                .filter((p) => p.state)
+                .at(-1)?.state.ctx;
+        const source = prior ? pathOf(prior.folder, prior.name) : keyOf(a);
+        let content = head(source);
+        if (!plan) content += note('Blocked by an earlier stage');
+        else if (plan.error) content += '<span class="fw-bad">' + esc(plan.error) + '</span>';
+        else if (plan.skip) content += note('Skipped by filter');
+        else {
+          const ctx = plan.state.ctx;
+          content += (plan.paths.length ? plan.paths : ['Pass as ' + pathOf(ctx.folder, ctx.name)])
+            .map((path) => '<div class="fw-path">' + esc(path) + '</div>')
+            .join('');
+          if (conflicts.length)
+            content += '<span class="fw-bad">Repeated target · ' + esc(conflicts.join(', ')) + '</span>';
+          if (step.output === 'move') content += note('A real run removes the original input after verification.');
+          if (step.type === 'mix') {
+            const match = paired(step, a, i, editor.matches);
+            content += note('Audio · ' + F.asset(match.soundId)?.name + ' · offset ' + match.offset + ' s');
+          }
+          if (detail !== 'simple') {
+            let info = str(ctx.duration, 3) + ' s';
+            if (plan.isRender && ['mp4', 'webm'].includes(step.output))
+              info += ' · ' + plan.config.width + ' × ' + plan.config.height + ' · ' + plan.config.fps + ' fps';
+            content += note(info);
+            const before = prior?.metadata || a.metadata || {};
+            const after = ctx.metadata || {};
+            const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+              (k) => before[k] !== after[k]
+            );
+            if (changed.length)
+              content +=
+                '<details ' +
+                (detail === 'professional' ? 'open' : '') +
+                '><summary>' +
+                changed.length +
+                ' metadata changes</summary>' +
+                changed
+                  .map(
+                    (k) =>
+                      '<div class="fw-diff"><b>' +
+                      esc(k) +
+                      '</b><span>' +
+                      esc(before[k] ?? '∅') +
+                      ' → ' +
+                      esc(after[k] ?? '∅') +
+                      '</span></div>'
+                  )
+                  .join('') +
+                '</details>';
+          }
+          if (step.output === 'pass' && i === operations.length - 1 && plan.state.dirty)
+            content += note('Final edits need a media output to be saved.');
+          content += row(
+            button(
+              'preview',
+              step.type === 'poster' ? 'Preview image' : 'Preview this stage',
+              'eye',
+              '',
+              'data-number="' + n + '" data-step="' + i + '"'
+            )
+          );
+        }
+        shown++;
+        rows.push('<div class="fw-card">' + content + '</div>');
+      });
+      if (rows.length) result += head(i + 1 + '. ' + step.name, note(outputs[step.output])) + rows.join('');
+    });
+    return result + (shown ? '' : note('No issues in this selection.'));
+  }
+  function reportIssues(active) {
+    const errors = active.items.filter((x) => x.error);
+    if (!errors.length) return '';
+    return (
+      head('Run issues · ' + errors.length) +
+      errors
+        .map(
+          (item) =>
+            '<div class="fw-card">' +
+            head(keyOf(item.original)) +
+            '<span class="fw-bad">' +
+            esc(item.error) +
+            '</span></div>'
+        )
+        .join('') +
+      row(
+        button('log', 'Report', 'file-text') +
+          (!active.running ? button('retry', 'Retry failed', 'refresh-cw') : '')
+      )
+    );
+  }
+  function stageReport(el) {
+    const kind = el.dataset.fdKind;
+    const detail = el.dataset.fdDetail;
+    const inputs = selected();
+    const selectedStage = Math.max(0, editor.index);
+    const mixIndex = current()?.type === 'mix' ? selectedStage : stages().findIndex((s) => s.type === 'mix');
+    const index = kind === 'pairing' ? mixIndex : selectedStage;
+    const s = stages()[index];
+    const label = editor.recipe.name + ' · ' + inputs.length + ' selected';
+    let out =
+      head(label, button('openBuilder', 'Workflow', 'workflow')) +
+      row(
+        button('timelineSelection', 'Use selected clips', 'film') +
+          button('chooseSources', 'Choose files', 'files')
+      );
+    if (kind === 'conflicts' && lastJob) out += reportIssues(lastJob);
+    if (kind === 'metadata')
+      out += row(button('projectTags', 'Project metadata', 'tags') + button('addTags', 'Add tag stage', 'plus'));
+    if (kind === 'pairing' && !s)
+      return (
+        out +
+        note('Pair each selected source with audio from the library. Check the matches before rendering.') +
+        row(button('addMix', 'Add pairing stage', 'plus', 'primary'))
+      );
+    if (kind !== 'conflicts') {
+      const steps = Object.fromEntries(
+        stages()
+          .map((v, i) => [i, i + 1 + '. ' + v.name])
+          .filter(([i]) => kind !== 'pairing' || stages()[i].type === 'mix')
+      );
+      out += '<label class="field">Stage<select data-switch>' + options(steps, index) + '</select></label>';
+    }
+    if (kind === 'names') {
+      out += grid(
+        '<label class="field">Filename without extension<input data-rename="pattern" value="' +
+          esc(s.pattern) +
+          '"></label><label class="field">Target folder<input data-rename="folder" value="' +
+          esc(s.folder) +
+          '"></label>'
+      );
+      if (detail !== 'simple')
+        out += row(
+          button('sequence', 'Number each file', 'list-ordered') + button('editBlocks', 'Rules', 'blocks')
+        );
+    }
+    if (kind === 'metadata')
+      out +=
+        row(button('editBlocks', 'Edit rules', 'blocks') + button('tagJson', 'Save comparison', 'download')) +
+        note(
+          s.output === 'copy'
+            ? 'Copy preserves file bytes. Choose a tag rewrite or enable a JSON sidecar to save changes.'
+            : 'Current output · ' + outputs[s.output]
+        );
+    if (kind === 'pairing') {
+      out += row(
+        button('stageOptions', 'Pairing method', 'settings-2') +
+          button('clearPairs', 'Reset matches', 'rotate-ccw')
+      );
+    }
+    if (!inputs.length) return out + note('Select sources in the timeline or workflow.');
+    const plans = inputs.map((a, n) => inspectItem(a, n));
+    const collisions = new Map();
+    for (const chain of plans)
+      for (const plan of chain)
+        for (const path of plan.paths || []) {
+          const key = path.toLowerCase();
+          collisions.set(key, (collisions.get(key) || 0) + 1);
+        }
+    const duplicate = (plan) => plan?.paths?.filter((x) => collisions.get(x.toLowerCase()) > 1) || [];
+    if (kind === 'conflicts') {
+      const reports = [];
+      for (const [n, chain] of plans.entries()) {
+        chain.forEach((plan, i) => {
+          const dups = duplicate(plan);
+          if (!dups.length && !plan.error) return;
+          const issue = plan.error || 'Repeated target · ' + dups.join(', ');
+          const fix = stages()[i].type === 'mix' ? matchControls(stages()[i], i, inputs[n]) : '';
+          reports.push(
+            '<div class="fw-card">' +
+              head(keyOf(inputs[n])) +
+              note(i + 1 + '. ' + stages()[i].name) +
+              '<span class="fw-bad">' +
+              esc(issue) +
+              '</span>' +
+              fix +
+              row(
+                button('stageOptions', 'Edit stage', 'settings-2', '', 'data-idx="' + i + '"') +
+                  button('skipSource', 'Exclude source', 'minus', '', 'data-idx="' + n + '"')
+              ) +
+              '</div>'
+          );
+        });
+      }
+      out +=
+        head('Planned conflicts · ' + reports.length) +
+        '<label class="field">Existing filenames<select data-mode="collision">' +
+        options({ suffix: 'Add a number', fail: 'Flag the conflict' }, editor.collision) +
+        '</select></label>' +
+        note('Planned paths are checked here. Existing files in the chosen folder are checked at write time.') +
+        reports.join('');
+    } else {
+      out += inputs
+        .map((a, n) => {
+          const chain = plans[n];
+          const plan = chain[index] || chain.at(-1);
+          let info = '';
+          if (kind === 'pairing') {
+            const match = paired(s, a, index, editor.matches);
+            const source = F.asset(match.soundId);
+            if (source && detail !== 'simple') {
+              const delta = source.duration + match.offset - a.duration;
+              info += note(
+                'Video or source · ' +
+                  str(a.duration) +
+                  ' s · paired audio ' +
+                  (delta >= 0 ? '+' : '') +
+                  str(delta) +
+                  ' s after offset'
+              );
+            }
+            info += matchControls(s, index, a);
+          }
+          if (plan?.error) info += '<span class="fw-bad">' + esc(plan.error) + '</span>';
+          else if (plan?.skip) info += note('Skipped by stage filter');
+          else if (plan?.state) {
+            if (kind === 'names') {
+              const path = pathOf(plan.state.ctx.folder, plan.state.ctx.name);
+              info += '<div class="fw-path">' + esc(path) + '</div>';
+              if (duplicate(plan).length) info += '<span class="fw-bad">Repeated output path</span>';
+              if (detail === 'professional')
+                info += chain
+                  .map((step, i) =>
+                    step.state
+                      ? note(
+                          i + 1 + '. ' + stages()[i].name + ' → ' + (step.paths.join(', ') || step.state.ctx.name)
+                        )
+                      : ''
+                  )
+                  .join('');
+            } else if (kind === 'metadata') {
+              const before = a.metadata || {},
+                after = plan.state.ctx.metadata || {};
+              const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+                (key) => detail === 'professional' || before[key] !== after[key]
+              );
+              info +=
+                keys
+                  .map(
+                    (key) =>
+                      '<div class="fw-diff"><b>' +
+                      esc(key) +
+                      '</b><span>' +
+                      esc(before[key] ?? '∅') +
+                      ' → ' +
+                      esc(after[key] ?? '∅') +
+                      '</span></div>'
+                  )
+                  .join('') || note('No tag changes');
+            } else
+              info += row(
+                button('preview', 'Audition pair', 'play', '', 'data-number="' + n + '" data-step="' + index + '"')
+              );
+          }
+          return '<div class="fw-card">' + head(keyOf(a)) + info + '</div>';
+        })
+        .join('');
+    }
+    return out + row(button('openReview', 'Review batch', 'list-checks', 'primary'));
+  }
+  function showEditor(reviewMode = false) {
+    if (!view() || !view().getClientRects().length) open();
+    if (reviewMode) return review();
+    job = null;
+    build();
+  }
+  async function dockCommand(el, btn) {
+    const action = btn.dataset.act;
+    const target =
+      el.dataset.fdKind === 'pairing' && current()?.type !== 'mix'
+        ? stages().findIndex((s) => s.type === 'mix')
+        : Math.max(0, editor.index);
+    if (['pause', 'resume', 'retry', 'cancel', 'download', 'log'].includes(action)) {
+      if (action === 'log') return exportLog(lastJob);
+      if (action === 'download') return download(lastJob);
+      job = lastJob;
+      if (!job) return;
+    } else if (running() && action !== 'preview' && action !== 'refreshPlan')
+      return F.toast('Wait for the running batch to finish.');
+    switch (action) {
+      case 'refreshPlan':
+        return renderDock(el);
+      case 'expandEditor':
+        el.expanded = true;
+        return renderDock(el);
+      case 'openBuilder':
+        return showEditor();
+      case 'openReview':
+        return showEditor(true);
+      case 'chooseSources':
+        editor.index = -1;
+        return showEditor();
+      case 'timelineSelection':
+        editor.selected = draft().selected;
+        break;
+      case 'skipSource':
+        editor.selected.delete(selected()[+btn.dataset.idx].id);
+        break;
+      case 'clearPairs':
+        for (const token of Object.keys(editor.matches))
+          if (token.startsWith(target + '-')) delete editor.matches[token];
+        break;
+      case 'addTags': {
+        const value = stage('organise');
+        value.name = 'Update tags';
+        value.output = 'tags';
+        value.sidecar = true;
+        editor.index = stages().push(value) - 1;
+        build();
+        return act('rules', btn);
+      }
+      case 'addMix': {
+        const value = stage('mix');
+        const main = stages().findIndex((step) => ['mp4', 'webm', 'wav', 'm4a', 'mp3'].includes(step.output));
+        const pos = main < 0 ? stages().length : main;
+        if (main < 0) value.output = 'mp4';
+        stages().splice(pos, 0, value);
+        editor.index = pos;
+        editor.matches = {};
+        break;
+      }
+      case 'stageOptions':
+        editor.index = +(btn.dataset.idx ?? target);
+        return showEditor();
+      case 'editBlocks':
+        editor.index = target;
+        return act('rules', btn);
+      case 'sequence': {
+        const chosen = stages()[target];
+        if (!String(chosen.pattern).includes('{sequence'))
+          chosen.pattern = (chosen.pattern || '{name}') + '_{sequence:03}';
+        break;
+      }
+      case 'projectTags':
+        return F.output.metadata();
+      case 'tagJson': {
+        const data = selected().map((a, i) => {
+          const chain = inspectItem(a, i, target),
+            step = chain.at(-1);
+          return {
+            source: keyOf(a),
+            before: a.metadata || {},
+            after: step.state?.ctx.metadata,
+            error: step.error,
+            skipped: step.skip,
+          };
+        });
+        return F.download(
+          new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+          'Fusideo-tags.json'
+        );
+      }
+      default:
+        return act(action, btn);
+    }
+    job = null;
+    build(true);
+  }
+  function mount(root, kind, detail, modal = false) {
+    editor ||= draft();
+    if (!running()) {
+      for (const id of editor.selected) if (!F.asset(id)) editor.selected.delete(id);
+      if (page === 'review' && !editor.selected.size) page = 'builder';
+    }
+    const el = root.ownerDocument.createElement('div');
+    el.className = modal ? 'fw' : 'fw fd-panel';
+    el.dataset.fdDetail = detail;
+    el.dataset.fdKind = kind;
+    root.append(el);
+    mounts.add(el);
+    el.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-act]');
+      if (button) dockCommand(el, button).catch(F.error);
+    });
+    el.addEventListener('input', (event) => change(event.target, true));
+    el.addEventListener('change', (event) => {
+      const input = event.target;
+      if (input.matches('[data-rehearse],[data-flagged]')) {
+        if (input.matches('[data-rehearse]')) el.stageFocus = input.value;
+        else el.onlyFlags = input.checked;
+        renderDock(el);
+      } else if (input.matches('[data-switch]')) {
+        editor.index = +input.value;
+        build(true);
+      } else if (input.dataset.rename) {
+        stages()[Math.max(0, editor.index)][input.dataset.rename] = input.value;
+        build(true);
+      } else {
+        change(input);
+        if (input.isConnected) renderAll(true, el);
+      }
+    });
+    const refresh = () => {
+      if (!running()) {
+        for (const id of editor.selected) if (!F.asset(id)) editor.selected.delete(id);
+        if (!editor.selected.size && page === 'review') page = 'builder';
+      }
+      if (!el.contains(el.ownerDocument.activeElement)) renderDock(el);
+    };
+    root.addEventListener('refresh', refresh);
+    renderDock(el);
+    return () => {
+      root.removeEventListener('refresh', refresh);
+      mounts.delete(el);
+      el.remove();
+    };
+  }
+  async function inspectOutput(file, settings, signal, progress) {
+    const result = { name: file.name, bytes: file.size, checks: [], warnings: [], samples: [] };
+    if (/^image\//.test(file.type)) {
+      const image = await createImageBitmap(file);
+      try {
+        result.size = image.width + ' × ' + image.height;
+        result.checks.push('Image decoded · ' + result.size);
+      } finally {
+        image.close();
+      }
+      return result;
+    }
+    const input = new MB.Input({
+      formats: MB.ALL_FORMATS.filter((f) => f !== MB.HLS),
+      source: new MB.BlobSource(file),
+    });
+    try {
+      const [video, audio, duration] = await Promise.all([
+        input.getPrimaryVideoTrack(),
+        input.getPrimaryAudioTrack(),
+        input.computeDuration(),
+      ]);
+      signal.throwIfAborted();
+      if (!video && !audio) throw Error('No media streams.');
+      if (!Number.isFinite(duration) || duration <= 0) throw Error('Invalid duration.');
+      result.duration = duration;
+      result.checks.push(str(duration, 3) + ' s · ' + str(file.size / 1e6) + ' MB');
+      if (settings.duration && Math.abs(duration - settings.duration) > 0.1)
+        result.warnings.push('Duration differs from project by ' + str(duration - settings.duration, 3) + ' s');
+      if (video) {
+        result.size = (await video.getDisplayWidth()) + ' × ' + (await video.getDisplayHeight());
+        result.checks.push('Picture · ' + result.size);
+        const count = settings.deep ? 12 : 3;
+        const sink = new MB.CanvasSink(video, { width: 96 });
+        for (let i = 0; i < count; i++) {
+          signal.throwIfAborted();
+          const t = ((i + 0.5) * duration) / count;
+          const frame = await sink.getCanvas(t);
+          if (!frame) {
+            result.warnings.push('No frame at ' + str(t) + ' s');
+            continue;
+          }
+          const canvas = frame.canvas;
+          const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          let dark = 0;
+          for (let n = 0; n < pixels.length; n += 4)
+            if (pixels[n] < 16 && pixels[n + 1] < 16 && pixels[n + 2] < 16) dark++;
+          if (dark * 4 > pixels.length * 0.95) result.warnings.push('Dark frame at ' + str(t) + ' s');
+          result.samples.push(str(t, 3));
+          progress(((i + 1) / count) * 0.4);
+        }
+        result.checks.push(result.samples.length + ' frames decoded');
+      }
+      if (audio) {
+        result.channels = await audio.getNumberOfChannels();
+        result.sampleRate = await audio.getSampleRate();
+        const peaks = Array(result.channels).fill(0);
+        const sink = new MB.AudioBufferSink(audio);
+        let count = 0;
+        const span = Math.min(1.5, duration / 3);
+        const ranges = settings.deep
+          ? [[0, duration]]
+          : [0, 0.5, 1].map((p) => [p * (duration - span), p * (duration - span) + span]);
+        for (const [start, end] of ranges) {
+          for await (const { buffer, timestamp } of sink.buffers(start, end)) {
+            signal.throwIfAborted();
+            const levels = F.sound.meters(buffer);
+            for (let n = 0; n < peaks.length; n++) peaks[n] = Math.max(peaks[n], levels[n] || 0);
+            count++;
+            if (count % 12 === 0) progress(Math.max(0, Math.min(1, 0.4 + (timestamp / duration) * 0.6)));
+          }
+        }
+        if (!count) result.warnings.push('No audio decoded');
+        result.peakDB = peaks.map((v) => (v ? str(20 * Math.log10(v), 1) : '−∞'));
+        result.checks.push(
+          result.channels + ' channels · ' + result.sampleRate + ' Hz',
+          (settings.deep ? 'Full audio' : 'Audio samples') + ' · ' + result.peakDB.join(' / ') + ' dBFS peak'
+        );
+        if (Math.max(...peaks) < 0.001) result.warnings.push('Audio below −60 dBFS in checked regions');
+        if (Math.max(...peaks) >= 1) result.warnings.push('Audio reaches 0 dBFS');
+      }
+      if (settings.channels && settings.channels !== result.channels)
+        result.warnings.push('Expected ' + settings.channels + ' audio channels');
+      if (!audio) result.checks.push('No audio stream');
+      if (!video) result.checks.push('Audio only');
+      if (settings.detail === 'professional') {
+        result.metadata = await F.output.probe(file);
+        result.artwork = !!(await F.output.art(file).catch(() => null));
+        result.checks.push(
+          Object.keys(result.metadata).length +
+            ' tags · ' +
+            (result.artwork ? 'embedded artwork' : 'no readable cover')
+        );
+      }
+      return result;
+    } finally {
+      input.dispose();
+    }
+  }
+  function mountInspection(root, detail) {
+    const panel = root.ownerDocument.createElement('div');
+    root.append(panel);
+    panel.className = 'fw fd-panel';
+    panel.dataset.fdDetail = detail;
+    const professional = detail === 'professional';
+    panel.innerHTML =
+      head('Inspect saved media') +
+      note('Decode local files and check sampled frames and audio levels.') +
+      '<input type="file" hidden multiple data-pick accept="video/*,audio/*,image/*,.mkv,.mov">' +
+      (detail !== 'simple'
+        ? grid(
+            '<label class="field">Expected audio<select data-channels><option value="">Any</option><option value="1">Mono</option><option value="2">Stereo</option><option value="6">5.1</option><option value="8">7.1</option></select></label>'
+          ) +
+          row('<label class="fw-check"><input data-duration type="checkbox">Match project duration ±0.1 s</label>')
+        : '') +
+      (professional
+        ? row(
+            '<label class="fw-check"><input type="checkbox" data-deep>Scan full audio and sample 12 frames</label>'
+          )
+        : '') +
+      row(
+        '<button class="primary" data-files>Open local files</button><button data-clips>Selected clips</button><button data-outputs>Batch results</button>'
+      ) +
+      '<div class="fw-row"><button data-abort hidden>Stop</button><button data-report hidden>Save report</button><span class="fw-detail" role="status"></span></div><progress hidden max="1"></progress><div class="fw-checks"></div>';
+    const get = (q) => panel.querySelector(q);
+    const progress = get('progress'),
+      status = get('[role=status]'),
+      results = get('.fw-checks');
+    let controller;
+    let reports = [];
+    async function scan(files) {
+      if (!files.length) return F.toast('Choose linked clips or finish a batch first.');
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      reports = [];
+      results.replaceChildren();
+      const settings = {
+        detail,
+        deep: get('[data-deep]')?.checked,
+        duration: get('[data-duration]')?.checked ? F.duration() : null,
+        channels: Number(get('[data-channels]')?.value),
+      };
+      get('[data-abort]').hidden = progress.hidden = false;
+      get('[data-report]').hidden = true;
+      for (const [i, file] of files.entries()) {
+        if (signal.aborted) return;
+        status.textContent = i + 1 + ' / ' + files.length + ' · ' + file.name;
+        progress.value = i / files.length;
+        let report;
+        try {
+          report = await inspectOutput(file, settings, signal, (p) => {
+            if (!signal.aborted) progress.value = (i + p) / files.length;
+          });
+        } catch (error) {
+          report = { name: file.name, checks: [], warnings: [error.message] };
+        }
+        if (signal.aborted) return;
+        reports.push(report);
+        const card = panel.ownerDocument.createElement('div');
+        card.className = 'fw-card';
+        card.innerHTML =
+          head(report.name) +
+          report.checks.map(note).join('') +
+          (report.warnings.length
+            ? report.warnings.map((text) => '<span class="fw-bad">' + esc(text) + '</span>').join('')
+            : '<span class="fw-ok">Checks passed</span>') +
+          (report.metadata
+            ? '<details><summary>Media tags</summary><pre>' +
+              esc(JSON.stringify(report.metadata, null, 2)) +
+              '</pre></details>'
+            : '');
+        results.append(card);
+        get('[data-report]').hidden = false;
+      }
+      status.textContent =
+        reports.length + ' checked · ' + reports.filter((r) => r.warnings.length).length + ' flagged';
+      get('[data-abort]').hidden = progress.hidden = true;
+    }
+    get('[data-files]').onclick = () => get('[data-pick]').click();
+    get('[data-pick]').onchange = (evt) => {
+      const files = [...evt.target.files];
+      evt.target.value = '';
+      scan(files).catch(F.error);
+    };
+    get('[data-clips]').onclick = () =>
+      scan([...draft().selected].map((id) => F.asset(id)?.file).filter(Boolean)).catch(F.error);
+    get('[data-outputs]').onclick = () => {
+      if (running()) return F.toast('Wait for the active batch to finish.');
+      const files = [...(lastJob?.files.values() || [])]
+        .filter((f) => !f.name.endsWith('.json'))
+        .map((f) => new File([f.blob], f.name, { type: f.blob.type }));
+      scan(files).catch(F.error);
+    };
+    get('[data-abort]').onclick = () => {
+      controller?.abort();
+      status.textContent = 'Stopped';
+      get('[data-abort]').hidden = progress.hidden = true;
+    };
+    get('[data-report]').onclick = () =>
+      F.download(
+        new Blob([JSON.stringify(reports, null, 2)], { type: 'application/json' }),
+        'Fusideo-inspection.json'
+      );
+    return () => {
+      controller?.abort();
+      panel.remove();
+    };
+  }
+
+  F.flows = {
+    open: () => open(),
+    fromClip: (clip) => open(clip || F.clip()),
+    running,
+    canLeave: () => !running(),
+  };
+  F.delivery = (root, kind, detail = 'professional') => {
+    const clean = ['thumbnail', 'frames'].includes(kind)
+      ? F.poster.mount(root, kind, detail)
+      : kind === 'quality'
+        ? mountInspection(root, detail)
+        : mount(root, kind, detail);
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      clean();
+      root.removeEventListener('dispose', dispose);
+    };
+    root.addEventListener('dispose', dispose);
+    return dispose;
+  };
 })();

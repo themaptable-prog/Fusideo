@@ -381,7 +381,7 @@ small {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
 }
-#library {
+:is(#library, [data-ref='library']) {
   display: flex;
   grid-column: 1;
   container-type: inline-size;
@@ -434,10 +434,10 @@ small {
   border-left: 1px solid color-mix(in srgb, var(--accent) 23%, transparent);
   padding: 3px;
 }
-#binTools {
+:is(#binTools, [data-ref='binTools']) {
   padding: 12px 12px 1px;
 }
-#binTools:empty {
+:is(#binTools, [data-ref='binTools']):empty {
   display: none;
 }
 .search {
@@ -461,7 +461,7 @@ small {
   padding: 4px 0;
   font-size: 0.94rem;
 }
-#binList {
+:is(#binList, [data-ref='binList']) {
   overflow: auto;
   padding: 12px;
   min-height: 0;
@@ -564,12 +564,12 @@ small {
   min-width: 0;
   flex: 1;
 }
-#binList .stack > button,
-#binList .stack > .row > button {
+:is(#binList, [data-ref='binList']) .stack > button,
+:is(#binList, [data-ref='binList']) .stack > .row > button {
   justify-content: flex-start;
   min-height: 36px;
 }
-#binList .stack h4 {
+:is(#binList, [data-ref='binList']) .stack h4 {
   margin: 6px 0;
 }
 .assetPreview {
@@ -674,7 +674,7 @@ small {
   z-index: 102;
   display: flex !important;
 }
-#inspector {
+:is(#inspector, [data-ref='inspector']) {
   display: flex;
   grid-column: 5;
   flex-direction: column;
@@ -699,12 +699,12 @@ small {
   color: var(--accent);
   border-bottom-color: var(--accent);
 }
-#inspect {
+:is(#inspect, [data-ref='inspect']) {
   flex: 1;
   overflow: auto;
   min-height: 0;
 }
-#inspect details.vi {
+:is(#inspect, [data-ref='inspect']) details.vi {
   padding: 0 var(--spacing) 2px;
   border-bottom: 1px solid var(--line);
 }
@@ -917,10 +917,10 @@ small {
 }
 .basic #dest,
 .basic .rail,
-.basic #tabs {
+.basic :is(#tabs, [data-ref='tabs']) {
   display: none;
 }
-.basic #library .bin {
+.basic :is(#library, [data-ref='library']) .bin {
   width: 100%;
 }
 #dropHint {
@@ -961,7 +961,7 @@ small {
   .rail {
     width: 53px;
   }
-  #binList {
+  :is(#binList, [data-ref='binList']) {
     padding: 9px;
   }
   .assets {
@@ -970,7 +970,7 @@ small {
   .asset-name > svg {
     display: none;
   }
-  #binTools {
+  :is(#binTools, [data-ref='binTools']) {
     padding: 9px 9px 0;
   }
   .vi .attr {
@@ -1216,10 +1216,10 @@ small {
   }
 }
 
-#library.horizontalTools {
+:is(#library, [data-ref='library']).horizontalTools {
   flex-direction: column;
 }
-#library.horizontalTools .rail {
+:is(#library, [data-ref='library']).horizontalTools .rail {
   flex-direction: row;
   width: 100%;
   gap: 4px;
@@ -1227,7 +1227,7 @@ small {
   padding: 4px;
   border: 0;
 }
-#library.horizontalTools .rail button {
+:is(#library, [data-ref='library']).horizontalTools .rail button {
   min-width: 54px;
   min-height: 43px;
 }
@@ -1236,8 +1236,8 @@ small {
   border-top: 1px solid var(--line);
 }
 @media (min-width: 851px) {
-  #desk.wideMonitor #library,
-  #desk.wideMonitor #inspector,
+  #desk.wideMonitor :is(#library, [data-ref='library']),
+  #desk.wideMonitor :is(#inspector, [data-ref='inspector']),
   #desk.wideMonitor .splitter {
     display: none;
   }

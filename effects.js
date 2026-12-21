@@ -27,6 +27,31 @@
         bottom: percent('Bottom', 0, 10),
       },
     ],
+    redaction: [
+      'Privacy region',
+      {
+        ...pivot,
+        w: param('Width %', 0.1, 200, 21),
+        h: param('Height %', 0.1, 200, 31),
+        radius: param('Block or blur px', 1, 240, 36, 36, 1),
+      },
+    ],
+    balance: [
+      'Colour balance',
+      {
+        exposure: param('Exposure EV', -3, 3, 0, 0, 0.01),
+        warmth: param('Temperature', -100, 100, 0),
+        tint: param('Tint', -100, 100, 0),
+        shadows: param('Shadows', -100, 100, 0),
+        midtones: param('Midtones', -100, 100, 0),
+        highlights: param('Highlights', -100, 100, 0),
+        vibrance: param('Vibrance', -100, 100, 0),
+        red: param('Red gain %', 0, 200, 100),
+        green: param('Green gain %', 0, 200, 100),
+        blue: param('Blue gain %', 0, 200, 100),
+        mix: percent('Strength', 100),
+      },
+    ],
     mask: ['Ellipse mask', shape],
     rect: ['Rectangle mask', shape],
     gradient: [
@@ -67,7 +92,7 @@
   const groups = [
     ['Motion & time', ['zoom', 'rotate', 'move', 'crop', 'opacity', 'speed', 'freeze']],
     ['Transitions', transitions],
-    ['Colour & masks', ['grade', 'blur', 'mono', 'sepia', ...masks, 'key']],
+    ['Colour & masks', ['grade', 'balance', 'blur', 'redaction', 'mono', 'sepia', ...masks, 'key']],
   ];
   const curves = {
     linear: (t) => t,
@@ -178,7 +203,9 @@
     const amount = curve(n, before);
     const v = {};
     for (const [name, field] of Object.entries(types[effect.type][1])) {
-      v[name] = clamp(before.v[name] + (after.v[name] - before.v[name]) * amount, field.min, field.max);
+      const own = before.easing?.[name];
+      const fraction = own && Object.hasOwn(curves, own) ? curves[own](n, before) : amount;
+      v[name] = clamp(before.v[name] + (after.v[name] - before.v[name]) * fraction, field.min, field.max);
     }
     return v;
   }
@@ -194,7 +221,7 @@
       )
         continue;
       const t = phase(fx, clip, local);
-      if (t !== null) result.push({ type: fx.type, v: interpolate(fx, t), invert: fx.invert });
+      if (t !== null) result.push({ type: fx.type, v: interpolate(fx, t), invert: fx.invert, settings: fx });
     }
     return result;
   }
@@ -346,7 +373,9 @@
     ctx.rotate(((clip.rotation || 0) * Math.PI) / 180);
     const z = (clip.scale ?? 100) / 100;
     ctx.scale(clip.flipX ? -z : z, clip.flipY ? -z : z);
-    if (!clip.assetId && clip.text != null) {
+    if (!clip.assetId && clip.strokes?.length && F.story?.draw) {
+      F.story.draw(ctx, clip, project);
+    } else if (!clip.assetId && clip.text != null) {
       title(ctx, clip, project);
     } else if (src) {
       const sw = src.videoWidth || src.naturalWidth || src.displayWidth || src.width;
@@ -393,6 +422,122 @@
         data[i + 1] += k * ((type === 'mono' ? y : r * 0.349 + g * 0.686 + b * 0.168) - g);
         data[i + 2] += k * ((type === 'mono' ? y : r * 0.272 + g * 0.534 + b * 0.131) - b);
       }
+    }
+    ctx.putImageData(image, 0, 0);
+  }
+
+  // A region is rendered in project space, so masks keep the same framing on proxies and exports.
+  const blocks = new WeakMap();
+  function drawPrivacy(ctx, src, effect, project) {
+    const { v, settings } = effect;
+    const { width: w, height: h } = ctx.canvas;
+    const x = (w * v.cx) / 100,
+      y = (h * v.cy) / 100,
+      rx = (w * v.w) / 200,
+      ry = (h * v.h) / 200;
+    const size = Math.max(1, (v.radius * w) / project.width);
+    ctx.drawImage(src, 0, 0);
+    ctx.beginPath();
+    if (settings.ellipse) ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    else ctx.rect(x - rx, y - ry, rx * 2, ry * 2);
+    ctx.clip();
+    if (settings.style === 'cover') {
+      ctx.fillStyle = '#0c0d0f';
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
+    // Remove the sharp layer first. In browsers without a blur filter the fallback is a mosaic.
+    ctx.clearRect(0, 0, w, h);
+    if (settings.style === 'blur' && 'filter' in ctx) {
+      ctx.filter = 'blur(' + size + 'px)';
+      ctx.drawImage(src, 0, 0);
+      return;
+    }
+    if (!blocks.has(ctx.canvas)) blocks.set(ctx.canvas, document.createElement('canvas'));
+    const grid = blocks.get(ctx.canvas);
+    const cols = Math.max(1, Math.round(w / size)),
+      rows = Math.max(1, Math.round(h / size));
+    if (grid.width !== cols || grid.height !== rows) {
+      grid.width = cols;
+      grid.height = rows;
+    }
+    const coarse = grid.getContext('2d');
+    coarse.clearRect(0, 0, cols, rows);
+    coarse.drawImage(src, 0, 0, cols, rows);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(grid, 0, 0, w, h);
+  }
+
+  // Imported .cube tables use red-fastest ordering and are packed into project JSON.
+  const decoded = new WeakMap();
+  function cubeLookup(cube) {
+    if (decoded.has(cube)) return decoded.get(cube);
+    const dimension = cube.size;
+    if (
+      !Number.isInteger(dimension) ||
+      dimension < 2 ||
+      dimension > 33 ||
+      typeof cube.rgb !== 'string' ||
+      cube.rgb.length !== dimension ** 3 * 4
+    )
+      throw Error('Invalid colour lookup table.');
+    const values = Uint8Array.from(atob(cube.rgb), (s) => s.charCodeAt(0));
+    const strides = [3, 3 * dimension, 3 * dimension * dimension];
+    const result = (r, g, b, output) => {
+      const x = clamp(r / 255) * (dimension - 1),
+        y = clamp(g / 255) * (dimension - 1),
+        z = clamp(b / 255) * (dimension - 1);
+      const ix = Math.min(dimension - 2, x | 0),
+        iy = Math.min(dimension - 2, y | 0),
+        iz = Math.min(dimension - 2, z | 0);
+      const dx = x - ix,
+        dy = y - iy,
+        dz = z - iz;
+      const start = 3 * ix + iy * strides[1] + iz * strides[2];
+      for (let ch = 0; ch < 3; ch++) {
+        const i = start + ch,
+          j = i + strides[1],
+          k = i + strides[2],
+          l = k + strides[1];
+        const a = values[i] + (values[i + 3] - values[i]) * dx;
+        const c = values[j] + (values[j + 3] - values[j]) * dx;
+        const d = values[k] + (values[k + 3] - values[k]) * dx;
+        const e = values[l] + (values[l + 3] - values[l]) * dx;
+        output[ch] = (a + (c - a) * dy) * (1 - dz) + (d + (e - d) * dy) * dz;
+      }
+    };
+    decoded.set(cube, result);
+    return result;
+  }
+  function balance(ctx, v, cube) {
+    if (v.mix <= 0) return;
+    const image = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const d = image.data,
+      strength = v.mix / 100,
+      lum = 2 ** v.exposure;
+    const red = (lum * v.red) / 100,
+      green = (lum * v.green) / 100,
+      blue = (lum * v.blue) / 100;
+    const tone = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const t = i / 255;
+      tone[i] = (v.shadows * (1 - t) ** 2 + v.midtones * 4 * t * (1 - t) + v.highlights * t * t) * 0.75;
+    }
+    const lookup = cube ? cubeLookup(cube) : null;
+    const pixel = new Float32Array(3);
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i],
+        g = d[i + 1],
+        b = d[i + 2];
+      const lift = tone[(0.2126 * r + 0.7152 * g + 0.0722 * b) | 0];
+      pixel[0] = r * red + v.warmth * 0.42 + v.tint * 0.15 + lift;
+      pixel[1] = g * green - v.tint * 0.4 + lift;
+      pixel[2] = b * blue - v.warmth * 0.42 + v.tint * 0.15 + lift;
+      const gray = 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
+      const sat = 1 + v.vibrance * 0.012 * (1 - (Math.max(r, g, b) - Math.min(r, g, b)) / 255);
+      for (let ch = 0; ch < 3; ch++) pixel[ch] = gray + (pixel[ch] - gray) * sat;
+      if (lookup) lookup(pixel[0], pixel[1], pixel[2], pixel);
+      for (let ch = 0; ch < 3; ch++) d[i + ch] += (pixel[ch] - d[i + ch]) * strength;
     }
     ctx.putImageData(image, 0, 0);
   }
@@ -456,6 +601,11 @@
     const filter = filters[type];
     ctx.clearRect(0, 0, w, h);
     ctx.save();
+    if (type === 'redaction') {
+      drawPrivacy(ctx, src, effect, project);
+      ctx.restore();
+      return;
+    }
     if (type === 'crop') crop(ctx, 0, 0, w, h, v);
     if (type === 'wipe') crop(ctx, 0, 0, w, h, { right: 100 - v.width });
     if (type === 'move' || type === 'slide') ctx.translate((w * v.x) / 100, (h * v.y) / 100);
@@ -489,6 +639,7 @@
       ctx.drawImage(src, 0, 0);
     }
     ctx.restore();
+    if (type === 'balance') balance(ctx, v, effect.settings.cube);
     if (type === 'key' || (filter && type !== 'blur' && !('filter' in ctx))) pixels(ctx, type, v);
   }
 
@@ -515,7 +666,7 @@
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     for (const { clip, asset, local, t } of items) {
       const src = asset ? getSource(clip, asset, t) : null;
-      if (!src && clip.text == null) continue;
+      if (!src && clip.text == null && !clip.strokes?.length) continue;
       const effects = active(clip, local);
       ctx.save();
       ctx.globalAlpha = clamp((clip.opacity ?? 100) / 100);
@@ -664,7 +815,7 @@
 
   // Effect inspector
   const state = { clipId: '', index: 0, key: 0, property: '' };
-  let marker = null;
+  const markers = new Set();
   function holdHere(fx, clip) {
     const local = clamp(F.t - clip.start, 0, Math.max(0, clip.duration - 1 / F.p.fps));
     const seconds = Math.max(0, sourceTime(clip, F.asset(clip.assetId), local) - (clip.reverse ? 0.00001 : 0));
@@ -674,15 +825,21 @@
     fx.anchor = 'fit';
     fx.mode = 'inside';
   }
-  function tick() {
-    if (!marker?.el.isConnected) {
-      marker?.observer?.disconnect();
-      marker = null;
-      return;
+  function cleanMarkers(parent) {
+    for (const marker of markers) {
+      if (!marker.el.isConnected || parent?.contains(marker.el)) {
+        marker.observer?.disconnect();
+        markers.delete(marker);
+      }
     }
-    const t = phase(marker.effect, marker.clip, F.t - marker.clip.start);
-    marker.el.hidden = t === null || F.t < marker.clip.start || F.t >= marker.clip.start + marker.clip.duration;
-    if (t !== null) marker.el.style.setProperty('--ef-t', t);
+  }
+  function tick() {
+    cleanMarkers();
+    for (const marker of markers) {
+      const t = phase(marker.effect, marker.clip, F.t - marker.clip.start);
+      marker.el.hidden = t === null || F.t < marker.clip.start || F.t >= marker.clip.start + marker.clip.duration;
+      if (t !== null) marker.el.style.setProperty('--ef-t', t);
+    }
   }
   function action(id, icon, title, disabled = false, extra = '') {
     return (
@@ -768,7 +925,7 @@
     F.pause();
     F.seek(clamp(keyTime(fx, clip, key), clip.start, lastFrame));
   }
-  function effectEditor(fx, clip) {
+  function effectEditor(fx, clip, state) {
     const fields = types[fx.type][1];
     if (!Object.hasOwn(fields, state.property)) state.property = Object.keys(fields)[0];
     state.key = clamp(state.key, 0, fx.keys.length - 1);
@@ -911,6 +1068,23 @@
       action('next', 'chevron-right', 'Next keyframe', last) +
       action('locate', 'locate-fixed', 'Seek to keyframe') +
       '</div>' +
+      (!last && Object.keys(fields).length > 1
+        ? '<label><small>' +
+          fields[state.property].label +
+          ' · curve override</small>' +
+          choose(
+            'channelEase',
+            'Ease only this parameter',
+            [
+              ['', 'Use key easing'],
+              ...Object.keys(curves)
+                .filter((v) => v !== 'custom')
+                .map((v) => [v, v]),
+            ],
+            key.easing?.[state.property] || ''
+          ) +
+          '</label>'
+        : '') +
       params +
       '<div class="ef-fields">' +
       number('at', 'Position %', key.at * 100, 0, 100, 0.1, first || last) +
@@ -929,7 +1103,7 @@
       '</div>'
     );
   }
-  function graph(root, clip, effect, update) {
+  function graph(root, clip, effect, update, state) {
     const canvas = root.querySelector('.ef-graph canvas');
     const property = state.property;
     const field = types[effect.type][1][property];
@@ -943,7 +1117,8 @@
     const min = Math.max(field.min, low - pad),
       max = Math.min(field.max, high + pad);
     const indicator = root.querySelector('.ef-graph i');
-    marker = { effect, clip, el: indicator };
+    const marker = { effect, clip, el: indicator };
+    markers.add(marker);
     tick();
     let width, height;
     function draw() {
@@ -1069,7 +1244,7 @@
     F.toast('Saved ' + name);
     update();
   }
-  async function manageStacks(clip, update) {
+  async function manageStacks(clip, update, state) {
     const sets = stacks();
     const names = Object.keys(sets);
     const dialog = F.dialog(
@@ -1122,7 +1297,7 @@
           delete sets[name];
           F.set(stackKey, sets);
           F.close();
-          await manageStacks(clip, update);
+          await manageStacks(clip, update, state);
         })
     );
   }
@@ -1175,9 +1350,10 @@
       F.seek(target + span / 2);
     };
   }
-  function mount(el, clip, project = F.p) {
-    marker?.observer?.disconnect();
-    marker = null;
+  const sharedInspector = state;
+  function mount(el, clip, project = F.p, localState = sharedInspector) {
+    cleanMarkers(el);
+    const state = localState;
     const track = project.tracks.find((t) => t.id === clip?.trackId);
     if (!clip || track?.type === 'audio' || F.asset(clip.assetId)?.type === 'audio') {
       el.innerHTML = '<div class="section muted">Select an image, title or video to edit its effects.</div>';
@@ -1226,7 +1402,7 @@
         action('down', 'chevron-down', 'Apply later', i === list.length - 1) +
         action('delete', 'trash-2', 'Delete ' + name) +
         '</div>' +
-        (on && Object.hasOwn(types, fx.type) ? effectEditor(fx, clip) : '') +
+        (on && Object.hasOwn(types, fx.type) ? effectEditor(fx, clip, state) : '') +
         '</section>'
       );
     });
@@ -1249,8 +1425,8 @@
     const scroll = el.scrollTop;
     el.replaceChildren(root);
     el.scrollTop = scroll;
-    const update = () => mount(el, clip, project);
-    const draw = root.querySelector('canvas') ? graph(root, clip, effect, update) : null;
+    const update = () => mount(el, clip, project, state);
+    const draw = root.querySelector('canvas') ? graph(root, clip, effect, update, state) : null;
     const selectedKey = effect?.keys?.[state.key];
     const chooseKey = (index) => {
       state.key = index;
@@ -1308,6 +1484,7 @@
       switch (input.dataset.efSelect) {
         case 'add': {
           if (!value) break;
+          Object.assign(state, { clipId: clip.id, index: list.length, key: 0, property: '' });
           add(clip, value);
           el.querySelector('.ef-open')?.scrollIntoView({ block: 'nearest' });
           break;
@@ -1330,6 +1507,12 @@
           state.property = value;
           update();
           break;
+        case 'channelEase':
+          if (value) (selectedKey.easing ||= {})[state.property] = value;
+          else if (selectedKey.easing) delete selectedKey.easing[state.property];
+          integrals.delete(effect);
+          F.commit('Change parameter easing');
+          break;
         case 'ease':
           selectedKey.ease = value;
           integrals.delete(effect);
@@ -1350,7 +1533,7 @@
       const all = prefs();
       switch (command) {
         case 'stacks':
-          return manageStacks(clip, update);
+          return manageStacks(clip, update, state);
         case 'stabilise':
           return stabilise(clip);
         case 'expand':
@@ -1431,40 +1614,57 @@
   }
 
   // Scope readings use the SDR preview as displayed, after compositing and effects.
-  function scopes(source) {
-    F.pause();
-    const dialog = F.dialog(
-      'Video scopes',
+  function scopes(source, host, detail = 'professional') {
+    if (!host) F.pause();
+    const html =
       '<div class="ef-scopes">' +
-        [
-          ['Composite', 'frame'],
-          ['RGB histogram', 'hist'],
-          ['Luma waveform', 'wave'],
-          ['Vectorscope', 'vector'],
-        ]
-          .map(
-            ([title, id]) =>
-              '<section><div class="ef-row"><strong class="grow">' +
-              title +
-              '</strong><span class="muted"></span></div>' +
-              '<canvas data-plot="' +
-              id +
-              '" aria-label="' +
-              title +
-              '"></canvas></section>'
-          )
-          .join('') +
-        '</div><div class="ef-scrub"><span class="muted">SDR preview · Rec. 709</span>' +
-        '<input type="range" aria-label="Inspect frame" min="0" step="' +
-        1 / F.p.fps +
-        '" max="' +
-        F.duration() +
-        '" value="' +
-        F.t +
-        '">' +
-        '<button data-read>Refresh</button></div>',
-      { wide: true }
-    );
+      [
+        ['Composite', 'frame'],
+        ['RGB histogram', 'hist'],
+        ['Luma waveform', 'wave'],
+        ['Vectorscope', 'vector'],
+        ['RGB parade', 'parade'],
+      ]
+        .map(
+          ([title, id]) =>
+            '<section><div class="ef-row"><strong class="grow">' +
+            title +
+            '</strong><span class="muted"></span></div>' +
+            '<canvas data-plot="' +
+            id +
+            '" aria-label="' +
+            title +
+            '"></canvas></section>'
+        )
+        .join('') +
+      '</div><div class="ef-scrub"><span class="muted">SDR preview · Rec. 709</span>' +
+      '<input type="range" aria-label="Inspect frame" min="0" step="' +
+      1 / F.p.fps +
+      '" max="' +
+      F.duration() +
+      '" value="' +
+      F.t +
+      '">' +
+      '<button data-read>Refresh</button></div><p class="ef-exposure muted"></p>';
+    const dialog = host || F.dialog('Video scopes', html, { wide: true });
+    if (host) host.innerHTML = html;
+    if (detail !== 'professional') {
+      const removed = detail === 'simple' ? ['wave', 'vector', 'parade'] : ['vector', 'parade'];
+      for (const name of removed)
+        dialog.querySelector('[data-plot="' + name + '"]').closest('section').hidden = true;
+    }
+    function parade(counts) {
+      const ctx = context('parade', '0 – 100%');
+      grid(ctx, true);
+      const image = ctx.getImageData(0, 0, 512, 288);
+      for (let i = 0; i < counts.length; i++) {
+        if (!counts[i]) continue;
+        const channel = Math.min(2, Math.floor(((i % 512) - 35) / 156));
+        image.data[i * 4 + channel] = Math.min(255, 90 + Math.log2(counts[i]) * 26);
+        image.data[i * 4 + 3] = 255;
+      }
+      ctx.putImageData(image, 0, 0);
+    }
     function context(name, title, w = 512, h = 288) {
       const canvas = dialog.querySelector('[data-plot="' + name + '"]');
       canvas.parentNode.querySelector('span').textContent = title;
@@ -1556,6 +1756,9 @@
       const data = frame.getImageData(0, 0, w, h).data;
       const channels = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
       const wave = new Uint32Array(512 * 288);
+      const paradeBins = detail === 'professional' ? new Uint32Array(512 * 288) : null;
+      let black = 0,
+        white = 0;
       const vector = new Uint32Array(512 * 288);
       for (let i = 0; i < data.length; i += 4) {
         const r = data[i],
@@ -1565,6 +1768,13 @@
         channels[1][g]++;
         channels[2][b]++;
         const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (luma <= 2) black++;
+        if (luma >= 253) white++;
+        if (paradeBins) {
+          const column = 35 + Math.floor((((i / 4) % w) * 154) / w);
+          for (let ch = 0; ch < 3; ch++)
+            paradeBins[column + ch * 156 + 512 * Math.round(268 - (256 * data[i + ch]) / 255)]++;
+        }
         const x = 35 + Math.floor((((i / 4) % w) * 470) / w);
         wave[x + 512 * Math.round(268 - (256 * luma) / 255)]++;
         const u = Math.round(256 + ((b - luma) * 252) / (1.8556 * 255));
@@ -1572,6 +1782,13 @@
         vector[u + 512 * v]++;
       }
       histogram(channels);
+      if (paradeBins) parade(paradeBins);
+      const percent = (n) => ((100 * n) / (w * h)).toFixed(1) + '%';
+      dialog.querySelector('.ef-exposure').textContent =
+        'Near black ' + percent(black) + ' · Near white ' + percent(white);
+      const scrub = dialog.querySelector('input');
+      scrub.max = F.duration();
+      if (scrub.ownerDocument.activeElement !== scrub) scrub.value = F.t;
       const luminance = context('wave', '0 – 100%');
       grid(luminance, true);
       density(luminance, wave);
@@ -1589,9 +1806,28 @@
       F.seek(event.target.valueAsNumber);
       delayed();
     };
-    dialog.addEventListener('dispose', () => clearTimeout(timer));
+    let sampledAt = 0;
+    function live() {
+      if (!dialog.isConnected || !dialog.clientWidth) return;
+      if (performance.now() - sampledAt < 135) return delayed();
+      clearTimeout(timer);
+      sample();
+      sampledAt = performance.now();
+    }
+    const dispose = () => {
+      clearTimeout(timer);
+      dialog.removeEventListener('tick', live);
+      dialog.removeEventListener('refresh', delayed);
+      dialog.removeEventListener('dispose', dispose);
+    };
+    if (host) {
+      host.addEventListener('tick', live);
+      host.addEventListener('refresh', delayed);
+    }
+    dialog.addEventListener('dispose', dispose);
     sample();
     delayed();
+    return dispose;
   }
   // Three luma scales let each patch search a broad area first and refine
   // the result locally. Correlation is normalised to tolerate exposure changes.
@@ -1627,6 +1863,7 @@
       const radius = level ? 6 : 3,
         side = 2 * radius + 1,
         n = side * side;
+      if (x < radius || x + radius >= width || y < radius || y + radius >= height) return null;
       let sum = 0,
         square = 0;
       for (let j = y - radius; j <= y + radius; j++) {
@@ -1679,6 +1916,7 @@
           return curvature > 1e-5 ? clamp((r - l) / (2 * curvature), -0.5, 0.5) : 0;
         };
         return {
+          confidence: centre,
           x: dx + refine(score(dx - 1, dy), score(dx + 1, dy)),
           y: dy + refine(score(dx, dy - 1), score(dx, dy + 1)),
         };
@@ -1883,5 +2121,16 @@
     pixels,
     scopes,
     stabilise,
+    factory,
+    phase,
+    interpolate,
+    bounds,
+    setBounds,
+    overlap,
+    cleanMarkers,
+    pyramid,
+    patchShift,
+    balance,
+    visualTime,
   };
 })();

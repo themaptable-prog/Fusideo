@@ -1,6 +1,7 @@
 (function () {
   'use strict';
-  const $ = (id) => document.getElementById(id);
+  const fixed = new Map([...document.querySelectorAll('#parking [id],#toast')].map((el) => [el.id, el]));
+  const $ = (id) => fixed.get(id) || document.getElementById(id) || window.F?.dock?.findElement?.(id);
   const F = (window.F = {
     assets: new Map(),
     t: 0,
@@ -75,10 +76,11 @@
   };
   const dialogs = [];
   F.dialog = (title, html, opts = {}) => {
-    const modal = document.createElement('dialog');
+    const doc = F.activeDocument?.() || document;
+    const modal = doc.createElement('dialog');
     modal.className = 'modal' + (opts.wide ? ' wide' : '');
     modal.innerHTML = `<div class="pane-title"><strong class="grow">${F.esc(title)}</strong><button class="icon ghost" title="Close">${F.icon('x', 19)}</button></div><div class="modal-content">${html}</div>`;
-    document.body.append(modal);
+    doc.body.append(modal);
     const body = modal.lastElementChild;
     body.close = () => {
       if (!modal.isConnected) return;
@@ -123,7 +125,9 @@
   F.ask = (msg, value = '') => promptDialog(msg, value);
   F.confirm = (msg) => promptDialog(msg);
   F.menu = (anchor, items) => {
-    document.querySelector('.dropdown')?.remove();
+    const doc = anchor.ownerDocument || document;
+    const { innerHeight, innerWidth } = doc.defaultView;
+    doc.querySelector('.dropdown')?.remove();
     const rect = anchor.getBoundingClientRect(),
       menu = document.createElement('div');
     menu.className = 'dropdown';
@@ -146,7 +150,7 @@
       };
       menu.append(b);
     });
-    document.body.append(menu);
+    doc.body.append(menu);
     const top =
       rect.bottom + 5 + menu.offsetHeight > innerHeight
         ? Math.max(6, rect.top - menu.offsetHeight - 5)
@@ -315,11 +319,11 @@
     history = [snapshot()];
     index = 0;
   };
-  F.commit = () => {
+  F.commit = (label = 'Edit') => {
     F.pause();
     F.t = Math.min(F.t, F.duration());
     history.splice(index + 1);
-    history.push(snapshot());
+    history.push({ ...snapshot(), label: typeof label === 'string' ? label : 'Edit' });
     if (history.length > 90) history.shift();
     index = history.length - 1;
     F.autosave();
@@ -335,6 +339,8 @@
     F.autosave();
     F.refresh();
   };
+  F.historyInfo = () => ({ index, entries: history.map((s) => ({ label: s.label || 'Start', t: s.t })) });
+  F.jumpHistory = restore;
   F.undo = () => restore(index - 1);
   F.redo = () => restore(index + 1);
 })();

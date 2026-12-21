@@ -16,6 +16,8 @@
   const frequencies = [60, 125, 250, 500, 1000, 2000, 4000, 10000];
   const defaults = {
     gain: 0,
+    trimGain: 0,
+    eqAmount: 100,
     pan: 0,
     depth: 0,
     width: 100,
@@ -267,6 +269,10 @@
     return keys.at(-1).v;
   }
   function shiftKeys(clip, delta) {
+    for (const region of clip.repairs || []) {
+      region.start += delta;
+      region.end += delta;
+    }
     if (clip.audio?.keys)
       for (const points of Object.values(clip.audio.keys)) for (const key of points) key.t += delta;
   }
@@ -423,7 +429,7 @@
     if (a.lowPass && a.lowPass < 20000) biquad(data, rate, 'low', a.lowPass, 0.707);
     if (!a.bypassEQ)
       for (const band of a.eq || []) {
-        if (band.db) biquad(data, rate, 'peak', band.hz, band.q, band.db);
+        if (band.db) biquad(data, rate, 'peak', band.hz, band.q, band.db * ((a.eqAmount ?? 100) / 100));
       }
     if (a.ratio > 1 || a.gate > -90 || a.makeup) {
       const threshold = linear(a.threshold ?? -18),
@@ -491,6 +497,8 @@
     return output;
   }
   function stage(data, a, offset, rate, length, norm = 1, duck = null) {
+    // This trim stays independent of volume automation in every workspace view.
+    norm *= linear(a.trimGain || 0);
     const n = data[0].length,
       count = data.length;
     const bass = count > 2 && (a.bass || a.keys?.bass?.length) ? new Float32Array(n) : null;
@@ -645,6 +653,7 @@
           const settings = clip.audio || {};
           const samples = sourcePCM(clip, asset, buffer, at - origin, size, rate, sourceOffset);
           silenceCuts(clip, samples, at - origin, size, rate);
+          repairSamples(samples, clip.repairs, at - origin, rate);
           process(samples, settings, rate);
           const routed = downmix(samples, count);
           const norm = peak ? linear(settings.normTarget ?? -1) / peak : 1;
@@ -686,6 +695,8 @@
   // Every inspector and mixer edit writes the same serialisable settings used by batch renders.
   const controls = {
     gain: ['Level', -90, 24, 0.1, 'dB'],
+    trimGain: ['Volume trim', -60, 12, 0.1, 'dB'],
+    eqAmount: ['Strength', 0, 100, 1, '%'],
     pan: ['Pan', -100, 100, 1, ''],
     depth: ['Front / rear', 0, 100, 1, '%'],
     width: ['Stereo width', 0, 200, 1, '%'],
@@ -866,7 +877,7 @@
     const ctx = canvas.getContext('2d'),
       w = canvas.width,
       h = canvas.height;
-    const style = getComputedStyle(canvas);
+    const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
     const accent = style.getPropertyValue('--accent').trim() || '#54e7c6';
     const line = style.getPropertyValue('--line').trim() || '#394042';
     const muted = style.getPropertyValue('--muted').trim() || '#a0aec0';
@@ -898,7 +909,7 @@
         for (const band of eq) {
           const wc = (2 * Math.PI * band.hz) / 48000;
           const alpha = Math.sin(wc) / (2 * band.q),
-            A = 10 ** (band.db / 40);
+            A = 10 ** ((band.db * ((a.eqAmount ?? 100) / 100)) / 40);
           const base = (Math.cos(w0) - Math.cos(wc)) ** 2;
           const t = (Math.sin(w0) * alpha) ** 2;
           gain += 10 * Math.log10((base + t * A * A) / (base + t / (A * A)));
@@ -918,7 +929,7 @@
         ctx.fill();
       }
   }
-  function equalizer(a, time) {
+  function equalizer(a, time, detail) {
     const eq = a.eq || makeEQ();
     const bands = eq
       .map((b, i) => {
@@ -932,10 +943,11 @@
       <option value="">EQ preset…</option>${options(Object.fromEntries(Object.keys(eqPresets).map((k) => [k, k])), '')}</select>
       ${check(a, 'bypassEQ', 'Bypass bands')}</div>
       <canvas class="au-eq-graph" width="1080" height="216" aria-label="Parametric EQ response at 48 kHz"></canvas>
-      <div class="au-eq-scroll"><div class="au-eq"><div class="au-eq-band"><span class="grow"></span><span>dB</span><span>Hz</span><span>Q</span></div>${bands}</div></div>
-      <div class="au-pair">${slider(a, 'highPass', time)}${slider(a, 'lowPass', time)}</div>`;
+      ${slider(a, 'eqAmount', time)}
+      ${detail === 'simple' ? '' : `<div class="au-eq-scroll"><div class="au-eq"><div class="au-eq-band"><span class="grow"></span><span>dB</span><span>Hz</span><span>Q</span></div>${bands}</div></div>`}
+      ${detail === 'professional' ? `<div class="au-pair">${slider(a, 'highPass', time)}${slider(a, 'lowPass', time)}</div>` : ''}`;
   }
-  function spatial(a, t, count, kind) {
+  function spatial(a, t, count, kind, detail) {
     const points = [
       [7, 7],
       [93, 7],
@@ -950,24 +962,36 @@
       .slice(0, count)
       .map((s, i) => `<span style="left:${points[i][0]}%;top:${points[i][1]}%">${s}</span>`)
       .join('');
-    const keys = count === 2 ? ['gain', 'pan', 'width'] : ['gain', 'pan', 'width', 'depth', 'centre', 'bass'];
+    const keys = ['trimGain', 'pan'];
+    if (detail !== 'simple') keys.push('width');
+    if (count > 2) keys.push('depth');
+    if (detail === 'professional') {
+      keys.unshift('gain');
+      if (count > 2) keys.push('centre', 'bass');
+    }
     return `<div class="au-stage-row">
         <div class="stack">
           <div class="au-stage ${count === 2 ? 'au-stereo' : ''}">${tags}
             <div class="au-listener">${F.icon('headphones', 28)}</div><i class="au-pin"></i>
           </div>
           <span class="muted">${count === 2 ? 'Drag to pan. Select 5.1 or 7.1 for depth.' : 'Drag to place the front pair. Centre and LFE have separate sends.'}</span>
-          ${routing(a)}
+          ${detail === 'simple' ? '' : routing(a)}
         </div>
         <div class="stack">${keys.map((k) => slider(a, k, t, true)).join('')}</div>
       </div>
       ${kind === 'clip' ? `<div class="au-pair">${slider(a, 'fadeIn', t)}${slider(a, 'fadeOut', t)}</div>` : ''}
-      <div class="row au-wrap"><button data-tab="automation">${F.icon('diamond')} Automate motion</button>
+      <div class="row au-wrap"><button ${detail === 'simple' ? 'hidden' : ''} data-tab="automation">${F.icon('diamond')} Automate motion</button>
       ${kind !== 'master' ? '<button data-placement>Suggest placement</button>' : ''}</div>`;
   }
-  function dynamics(a, t, kind) {
+  function dynamics(a, t, kind, detail) {
     const group = (keys) => `<div class="au-pair">${keys.map((k) => slider(a, k, t)).join('')}</div>`;
-    return `<b>Compressor & gate</b>${group(['threshold', 'ratio', 'attack', 'release', 'makeup', 'gate'])}
+    const simple = detail === 'simple';
+    const advanced = detail === 'professional';
+    return `<div class="row au-wrap"><b class="grow">Dynamics</b>
+      <select aria-label="Choose dynamics" data-dynamics><option value="">Choose preset…</option>
+      <option value="even">Even dialogue</option><option value="soft">Gentle compression</option>
+      <option value="off">Disable compression</option></select></div>
+      ${simple ? slider(a, 'trimGain', t) : group(advanced ? ['threshold', 'ratio', 'attack', 'release', 'makeup', 'gate'] : ['threshold', 'ratio'])}
       ${
         kind === 'track'
           ? `<b>Sidechain</b><div class="row au-wrap">${check(a, 'keyVoice', 'Use as dialogue source')}${check(a, 'autoDuck', 'Duck under dialogue')}</div>
@@ -975,15 +999,21 @@
           : ''
       }
       ${kind === 'master' ? check(a, 'limiter', 'Limit sample peaks') + (a.limiter ? slider(a, 'ceiling', t) : '') : ''}
-      <b>Room reflections & echo</b>${group(['room', 'delay', 'delayMs'])}
+      <b>Room reflections & echo</b>${simple ? slider(a, 'room', t) : group(advanced ? ['room', 'delay', 'delayMs'] : ['room', 'delay'])}
       ${
         kind === 'clip'
           ? `<b>Pitch & level</b><div class="row au-wrap">${check(a, 'preservePitch', 'Keep pitch at different speeds')}${check(a, 'normalize', 'Normalise source peak')}</div>
-        ${group(['semitones', 'normTarget'])}`
+        ${simple ? '' : group(['semitones', 'normTarget'])}`
           : ''
       }`;
   }
-  function speakerPanel(a, count) {
+  function speakerPanel(a, count, detail) {
+    if (detail === 'simple')
+      return (
+        routing(a) +
+        slider(a, 'trimGain', 0) +
+        `<div class="muted">The channel map is available in Intermediate and Professional.</div>`
+      );
     return `<div class="au-speaker-grid">${speakers
       .slice(0, count)
       .map(
@@ -1146,22 +1176,1204 @@
     }
     return { pan: path === 'across' ? [k(0, -100), k(1, 100)] : [k(0, 100), k(1, -100)] };
   }
+  // Each panel owns its bus choice and UI. All instances edit the same project.
+  let stopLocalAudio = null;
+  const playbackChunks = [];
+  function observePlayback(buffer, start) {
+    stopLocalAudio?.();
+    const previous = playbackChunks.at(-1);
+    if (!previous || previous.project !== F.p || Math.abs(previous.end - start) > 0.001) playbackChunks.length = 0;
+    playbackChunks.push({ project: F.p, start, end: start + buffer.duration, buffer });
+    if (playbackChunks.length > 2) playbackChunks.shift();
+  }
+
+  function channelStrips(p, detail) {
+    const simple = detail === 'simple';
+    const volume = simple ? 'trimGain' : 'gain';
+    const [, min, max, step] = controls[volume];
+    const strips = [...p.tracks, p.master]
+      .map((item, index) => {
+        const master = item === p.master;
+        const settings = master ? item : item.audio || {};
+        if (simple && !master && !p.clips.some((c) => c.trackId === item.id && hasSource({ ...c, muted: false })))
+          return '';
+        const name = F.esc(master ? 'Master' : item.name);
+        const level = round(value(settings, volume, F.t));
+        const pan = round(value(settings, 'pan', F.t));
+        const locked = item.locked ? 'disabled' : '';
+        const fader = `<input aria-label="${name} volume" class="au-level-fader" type="range" min="${min}" max="${max}" step="${step}" value="${level}" data-volume="${volume}" ${locked}>`;
+        const mute = master
+          ? ''
+          : `<button data-channel="mute" aria-label="Mute ${name}" aria-pressed="${!!item.mute}" ${locked}>${simple ? 'Mute' : 'M'}</button>`;
+        const solo =
+          master || simple
+            ? ''
+            : `<button data-channel="solo" aria-label="Solo ${name}" aria-pressed="${!!item.solo}" ${locked}>S</button>`;
+        return `<div data-channel-strip="${index}" class="au-console-item ${master ? 'au-master' : ''}">
+        <button class="ghost au-strip-name" data-inspect title="Inspect ${name}"><b>${name}</b></button>
+        ${detail === 'professional' ? `<input type="range" min="-100" max="100" step="1" aria-label="${name} pan" value="${pan}" title="Pan ${pan}" data-balance ${locked}>` : ''}
+        ${fader}
+        <output>${level} dB</output>
+        <div class="row">${mute}${solo}${master ? '<button data-inspect>Mix</button>' : ''}</div></div>`;
+      })
+      .join('');
+    return `<div class="au-console">${strips}</div>
+      <div class="muted">${simple ? 'Adjust overall volume without changing automation.' : 'Select a name for placement, EQ and effects. Moving an automated fader writes a key at the playhead.'}</div>`;
+  }
+  function bindStrips(root, p, save, inspect) {
+    const entries = [...p.tracks, p.master];
+    const followers = [];
+    for (const strip of root.querySelectorAll('[data-channel-strip]')) {
+      const target = entries[+strip.dataset.channelStrip];
+      for (const control of strip.querySelectorAll('[data-inspect]')) control.onclick = () => inspect(target);
+      for (const toggle of strip.querySelectorAll('[data-channel]'))
+        toggle.onclick = () => {
+          const field = toggle.dataset.channel;
+          target[field] = !target[field];
+          save('Adjust track ' + field);
+        };
+      for (const slider of strip.querySelectorAll('input')) {
+        const key = slider.dataset.volume || 'pan';
+        const output = strip.querySelector('output');
+        const feedback = () => {
+          if (key === 'pan') slider.title = 'Pan ' + slider.value;
+          else output.textContent = slider.value + ' dB';
+        };
+        slider.oninput = feedback;
+        slider.onchange = () => {
+          const settings = target === p.master ? target : (target.audio ??= {});
+          assign(settings, key, numeric(slider), F.t);
+          save('Adjust mixer fader');
+        };
+        const settings = target === p.master ? target : target.audio;
+        if (settings?.keys?.[key]?.length)
+          followers.push(() => {
+            if (slider.ownerDocument.activeElement === slider) return;
+            slider.value = round(value(settings, key, F.t));
+            feedback();
+          });
+      }
+    }
+    return () => followers.forEach((fn) => fn());
+  }
+
+  function enableEqDrag(canvas, a, root, save, detail) {
+    let band = -1;
+    const freqAt = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      return Math.round(20 * 1000 ** range((event.clientX - rect.left) / rect.width, 0, 1));
+    };
+    function move(event) {
+      if (band < 0) return;
+      const rect = canvas.getBoundingClientRect();
+      const point = a.eq[band];
+      if (detail === 'professional') point.hz = freqAt(event);
+      point.db = range(Math.round((0.5 - (event.clientY - rect.top) / rect.height) * 480) / 10, -18, 18);
+      for (const input of root.querySelectorAll(`[data-band="${band}"]`))
+        input.value = point[input.dataset.bandKey];
+      drawEQ(canvas, a);
+    }
+    canvas.onpointerdown = (event) => {
+      if (event.button !== 0 || band >= 0) return;
+      canvas.setPointerCapture(event.pointerId);
+      a.eq ??= makeEQ();
+      a.bypassEQ = false;
+      const distances = a.eq.map((b) => Math.abs(Math.log(b.hz / freqAt(event))));
+      band = distances.indexOf(Math.min(...distances));
+      move(event);
+    };
+    canvas.onpointermove = (event) => {
+      if (canvas.hasPointerCapture(event.pointerId)) move(event);
+    };
+    canvas.onlostpointercapture = () => {
+      if (band >= 0) save('Adjust EQ curve');
+      band = -1;
+    };
+  }
+
+  // K-weighting for the fixed 48 kHz analysis path. Keep filter states between
+  // blocks, excluding LFE and weighting the rear and side channels separately.
+  function loudnessReader(count, samplePeaks) {
+    const shelf = [1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585];
+    const highpass = [1, -2, 1, -1.99004745483398, 0.99007225036621];
+    const states = zeros(count, 4);
+    const energy = [];
+    const blocks = [];
+    const LUFS = (power) => (power > 0 ? -0.691 + 10 * Math.log10(power) : -Infinity);
+    const mean = (values) => values.reduce((sum, x) => sum + x, 0) / values.length;
+    let samples = 0,
+      power = 0;
+    function push(buffer) {
+      const arrays = states.map((_, i) => buffer.getChannelData(i));
+      let at = 0;
+      while (at < buffer.length) {
+        const stop = Math.min(buffer.length, at + 4800 - samples);
+        for (let c = 0; c < count; c++) {
+          const data = arrays[c];
+          let peak = samplePeaks[c],
+            total = 0;
+          let [s1, s2, h1, h2] = states[c];
+          for (let i = at; i < stop; i++) {
+            const x = data[i];
+            peak = Math.max(peak, Math.abs(x));
+            if (c === 3) continue;
+            const y = shelf[0] * x + s1;
+            s1 = shelf[1] * x - shelf[3] * y + s2;
+            s2 = shelf[2] * x - shelf[4] * y;
+            const z = y + h1;
+            h1 = highpass[1] * y - highpass[3] * z + h2;
+            h2 = y - highpass[4] * z;
+            total += z * z;
+          }
+          states[c].set([s1, s2, h1, h2]);
+          power += total * (c >= 4 ? 1.41 : 1);
+          samplePeaks[c] = peak;
+        }
+        samples += stop - at;
+        at = stop;
+        if (samples === 4800) {
+          energy.push(power / samples);
+          if (energy.length >= 4) blocks.push(mean(energy.slice(-4)));
+          samples = power = 0;
+        }
+      }
+    }
+    function result() {
+      const absolute = blocks.filter((v) => LUFS(v) >= -70);
+      const relativeGate = mean(absolute) / 10;
+      const gated = absolute.filter((v) => v >= relativeGate);
+      const short = [];
+      let maximum = -Infinity;
+      for (let i = 0; i < energy.length; i++) {
+        if (i >= 29) short.push(LUFS(mean(energy.slice(i - 29, i + 1))));
+        if (i < blocks.length) maximum = Math.max(maximum, LUFS(blocks[i]));
+      }
+      return { integrated: LUFS(mean(gated)), maximum, history: blocks.map(LUFS), short };
+    }
+    return { push, result };
+  }
+
+  // Estimate inter-sample peaks with three windowed-sinc phases between
+  // adjacent samples. Retain the overlap across 5 s blocks of a long mix.
+  function peakReader(count) {
+    const sinc = (x) => Math.sin(Math.PI * x) / (Math.PI * x);
+    const phases = [0.25, 0.5, 0.75].map((fraction) => {
+      const taps = Array.from({ length: 16 }, (_, i) => {
+        const distance = i - 7 - fraction;
+        return sinc(distance) * sinc(distance / 8);
+      });
+      const total = taps.reduce((n, x) => n + x);
+      return taps.map((x) => x / total);
+    });
+    const previous = Array.from({ length: count }, () => new Float32Array(15));
+    const peaks = Array(count).fill(0);
+    function push(buffer) {
+      for (let c = 0; c < count; c++) {
+        const channel = buffer.getChannelData(c);
+        const data = new Float32Array(channel.length + 15);
+        data.set(previous[c]);
+        data.set(channel, 15);
+        previous[c].set(data.subarray(channel.length));
+        let peak = peaks[c];
+        for (let i = 0; i < channel.length; i++) {
+          let a = 0,
+            b = 0,
+            d = 0;
+          for (let j = 0; j < 16; j++) {
+            const x = data[i + j];
+            a += x * phases[0][j];
+            b += x * phases[1][j];
+            d += x * phases[2][j];
+          }
+          peak = Math.max(peak, Math.abs(channel[i]), Math.abs(a), Math.abs(b), Math.abs(d));
+        }
+        peaks[c] = peak;
+      }
+    }
+    return { push, peaks };
+  }
+
+  const formatLevel = (n, unit = 'dBFS') => (Number.isFinite(n) && n > -120 ? n.toFixed(1) + ' ' + unit : '—');
+  function drawHistory(canvas, series, floor, top) {
+    const g = canvas.getContext('2d');
+    const theme = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
+    const w = canvas.width,
+      h = canvas.height;
+    g.clearRect(0, 0, w, h);
+    const y = (v) => range((top - v) / (top - floor), 0, 1) * (h - 8) + 4;
+    g.font = '17px system-ui';
+    g.fillStyle = theme.getPropertyValue('--muted') || '#8796a4';
+    for (let n = 0; n < 4; n++) {
+      const mark = top - ((top - floor) * (n + 0.5)) / 4;
+      g.fillText(Math.round(mark), 6, y(mark) + 5);
+      g.globalAlpha = 0.25;
+      g.fillRect(44, y(mark), w - 44, 1);
+      g.globalAlpha = 1;
+    }
+    series.forEach((set, s) => {
+      if (!set.length) return;
+      g.strokeStyle = s ? '#edb465' : theme.getPropertyValue('--accent') || '#55e4c0';
+      g.lineWidth = s ? 3 : 2;
+      g.beginPath();
+      for (let i = 0; i < set.length; i++) g.lineTo(45 + ((w - 48) * (i + 0.5)) / set.length, y(set[i]));
+      if (set.length === 1) g.lineTo(w - 2, y(set[0]));
+      g.stroke();
+    });
+  }
+
+  function phaseSummary(buffer, start, end, left, right) {
+    const x = buffer.getChannelData(left),
+      y = buffer.getChannelData(right);
+    let a = 0,
+      b = 0,
+      xy = 0;
+    for (let i = start; i < end; i++) {
+      a += x[i] * x[i];
+      b += y[i] * y[i];
+      xy += x[i] * y[i];
+    }
+    const norm = Math.sqrt(a * b);
+    return {
+      correlation: norm > 1e-12 ? range(xy / norm, -1, 1) : null,
+      mid: dB(Math.sqrt(Math.max(0, a + b + 2 * xy) / (4 * (end - start)))),
+      side: dB(Math.sqrt(Math.max(0, a + b - 2 * xy) / (4 * (end - start)))),
+    };
+  }
+
+  function drawPhase(canvas, buffer, start, end, left, right) {
+    const g = canvas.getContext('2d'),
+      w = canvas.width,
+      h = canvas.height;
+    const x = buffer.getChannelData(left),
+      y = buffer.getChannelData(right);
+    const theme = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
+    g.clearRect(0, 0, w, h);
+    g.strokeStyle = theme.getPropertyValue('--line') || '#405060';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(w / 2, 0);
+    g.lineTo(w / 2, h);
+    g.moveTo(0, h / 2);
+    g.lineTo(w, h / 2);
+    g.moveTo(w / 2 - h / 2, 0);
+    g.lineTo(w / 2 + h / 2, h);
+    g.moveTo(w / 2 + h / 2, 0);
+    g.lineTo(w / 2 - h / 2, h);
+    g.stroke();
+    const stride = Math.max(1, Math.floor((end - start) / 1200));
+    let peak = 0.05;
+    for (let i = start; i < end; i += stride) peak = Math.max(peak, Math.abs(x[i]), Math.abs(y[i]));
+    g.fillStyle = theme.getPropertyValue('--accent') || '#55e4c0';
+    for (let i = start; i < end; i += stride)
+      g.fillRect(w / 2 + ((x[i] - y[i]) * h * 0.235) / peak, h / 2 - ((x[i] + y[i]) * h * 0.235) / peak, 3, 3);
+  }
+
+  function mountAnalysis(root, kind, detail) {
+    const simple = detail === 'simple',
+      pro = detail === 'professional';
+    const phase = kind === 'phase',
+      loud = kind === 'loudness';
+    const q = (s) => root.querySelector(s);
+    const fmt = (level) => formatLevel(level, 'LUFS');
+    let controller,
+      audio,
+      peakMemory = [],
+      lastTick = 0,
+      viewCount = 0,
+      analysisData,
+      selection;
+    function stop() {
+      controller?.abort();
+      controller = null;
+      if (audio) audio.close().catch(() => {});
+      audio = null;
+      if (stopLocalAudio === stop) stopLocalAudio = null;
+      if (q('[data-scan]')) {
+        q('[data-scan]').hidden = false;
+        q('[data-cancel]').hidden = true;
+        q('progress').hidden = true;
+      }
+    }
+    function chooseChannels(count) {
+      if (count === viewCount) return;
+      viewCount = count;
+      if (phase) {
+        const restore = selection || [0, 1];
+        for (const [index, select] of [...root.querySelectorAll('[data-pair]')].entries())
+          select.innerHTML = options(speakers.slice(0, count), restore[index] < count ? restore[index] : index);
+      } else if (!loud) {
+        peakMemory = Array(count).fill(0);
+        q('[data-bars]').innerHTML = speakers
+          .slice(0, count)
+          .map(
+            (name, i) =>
+              `<div class="au-output-meter" title="${speakerNames[i]}"><span>${name}</span><i></i><output>—</output></div>`
+          )
+          .join('');
+      }
+    }
+    function display(buffer, start, end) {
+      chooseChannels(buffer.numberOfChannels);
+      if (phase) {
+        const [left, right] = [...root.querySelectorAll('[data-pair]')].map((node) => +node.value);
+        if (left === right) {
+          q('[data-value]').textContent = 'Choose two different channels.';
+          return;
+        }
+        const { correlation, mid, side } = phaseSummary(buffer, start, end, left, right);
+        const text =
+          correlation == null
+            ? 'No signal on one or both channels'
+            : correlation < -0.15
+              ? 'Check for mono cancellation'
+              : correlation > 0.75
+                ? 'Centred sound'
+                : 'Wide stereo';
+        q('[data-value]').textContent = simple
+          ? text
+          : text + (correlation == null ? '' : ' · ' + correlation.toFixed(3));
+        if (!simple) drawPhase(q('canvas'), buffer, start, end, left, right);
+        if (pro) q('[data-parts]').textContent = 'Mid ' + formatLevel(mid) + ' · Side ' + formatLevel(side);
+      } else {
+        const nodes = root.querySelectorAll('.au-output-meter');
+        nodes.forEach((row, c) => {
+          const samples = buffer.getChannelData(c);
+          let peak = 0;
+          for (let i = start; i < end; i++) peak = Math.max(peak, Math.abs(samples[i]));
+          peakMemory[c] = Math.max(peakMemory[c], peak);
+          row.style.setProperty('--au-percent', range(((dB(peak) + 60) / 60) * 100, 0, 100) + '%');
+          row.classList.toggle('au-over', peakMemory[c] > 1);
+          row.querySelector('output').textContent = simple
+            ? peakMemory[c] > 1
+              ? 'Clip'
+              : peak > 0.001
+                ? 'OK'
+                : '—'
+            : formatLevel(dB(peakMemory[c]), 'dB');
+        });
+      }
+    }
+    function tick() {
+      if (F.playing && audio) stop();
+      if (!F.playing || controller || loud || performance.now() - lastTick < 42) return;
+      lastTick = performance.now();
+      const chunk = playbackChunks.find((c) => c.project === F.p && c.start <= F.t && c.end > F.t);
+      if (!chunk) return;
+      const { buffer, start } = chunk;
+      const at = Math.round((F.t - start) * buffer.sampleRate);
+      const from = Math.max(0, at - Math.round(0.05 * buffer.sampleRate));
+      const end = Math.min(buffer.length, at + Math.round(0.005 * buffer.sampleRate));
+      if (end > from) display(buffer, from, end);
+      q('[data-info]').textContent = 'Live · ' + viewCount + ' channels before monitor volume';
+    }
+    function showLoudness(result, peaks) {
+      const maxShort = result.short.reduce((a, b) => Math.max(a, b), -Infinity);
+      const peak = dB(Math.max(...peaks));
+      const description =
+        peak > 0
+          ? 'The mix clips. Reduce the output level.'
+          : !Number.isFinite(result.integrated)
+            ? 'No sound above the loudness gate.'
+            : 'Integrated ' + fmt(result.integrated);
+      q('[data-value]').textContent = description;
+      if (!simple) {
+        q('[data-parts]').textContent =
+          'Sample peak ' +
+          formatLevel(peak) +
+          (result.truePeaks ? ' · Est. true peak ' + formatLevel(Math.max(...result.truePeaks), 'dBTP') : '') +
+          ' · Momentary max ' +
+          fmt(result.maximum) +
+          (pro && result.short.length ? ' · 3 s max ' + fmt(maxShort) : '');
+        const curves = [result.history];
+        if (pro && result.short.length) curves.push(Array(26).fill(-Infinity).concat(result.short));
+        drawHistory(q('canvas'), curves, -56, 0);
+      }
+      if (pro) {
+        q('[data-save-analysis]').hidden = false;
+        q('[data-aim]').hidden = false;
+        const target = q('[data-aim] input');
+        target.oninput = () => {
+          const offset = +target.value - result.integrated;
+          q('[data-aim] output').textContent =
+            target.value && Number.isFinite(offset)
+              ? (offset >= 0 ? '+' : '') +
+                offset.toFixed(1) +
+                ' dB' +
+                (Math.max(peak, ...(result.truePeaks || [])) + offset > 0 ? ' · would clip' : '')
+              : '—';
+        };
+        target.oninput();
+      }
+    }
+    async function scan() {
+      stop();
+      const id = (controller = new AbortController());
+      const qprogress = q('progress');
+      qprogress.hidden = false;
+      qprogress.value = 0;
+      q('[data-scan]').hidden = true;
+      q('[data-cancel]').hidden = false;
+      q('[data-info]').textContent = 'Measuring…';
+      try {
+        const p = F.p,
+          count = channels(p);
+        const full = loud && q('[data-length]').value === 'project';
+        const ab = loud && q('[data-length]').value === 'ab';
+        if (ab && !(F.a != null && F.b > F.a)) throw Error('Set A and B first.');
+        const from = full ? 0 : ab ? F.a : F.t >= F.duration() ? 0 : F.t;
+        const to = Math.min(F.duration(), full ? Infinity : ab ? F.b : from + 5);
+        if (to - from < (loud ? 0.4 : 0.001))
+          throw Error(loud ? 'Use at least 400 ms of audio.' : 'Add audio first.');
+        if (!hasAudio(p, from, to)) throw Error('No audible clips in this range.');
+        const peaks = Array(count).fill(0);
+        const reader = loud ? loudnessReader(count, peaks) : null;
+        const estimated = loud && pro ? peakReader(count) : null;
+        for (let t = from; t < to - 0.00001; t += 5) {
+          const next = Math.min(to, t + 5);
+          const buffer = await render(p, t, next, {
+            channels: count,
+            rate: 48000,
+            strict: true,
+            signal: id.signal,
+          });
+          abort(id.signal);
+          if (loud) {
+            reader.push(buffer);
+            estimated?.push(buffer);
+          } else {
+            peakMemory.fill(0);
+            display(buffer, 0, buffer.length);
+          }
+          qprogress.value = (next - from) / (to - from);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          abort(id.signal);
+        }
+        if (loud) {
+          const result = reader.result();
+          if (estimated) {
+            estimated.push({ getChannelData: () => new Float32Array(15) });
+            result.truePeaks = estimated.peaks.map(dB);
+          }
+          analysisData = { from, to, rate: 48000, samplePeaks: peaks.map(dB), stepSeconds: 0.1, ...result };
+          showLoudness(result, peaks);
+        }
+        q('[data-info]').textContent = F.time(from) + ' – ' + F.time(to) + ' · ' + count + ' channels';
+      } catch (error) {
+        if (error.name !== 'AbortError') q('[data-info]').textContent = error.message;
+      } finally {
+        if (controller === id) stop();
+      }
+    }
+    async function preview(mode) {
+      stopLocalAudio?.();
+      stop();
+      F.pause();
+      stopLocalAudio = stop;
+      let ctx;
+      try {
+        ctx = audio = new AudioContext();
+        await ctx.resume();
+        if (audio !== ctx) return;
+        const from = F.t >= F.duration() ? 0 : F.t;
+        const to = Math.min(F.duration(), from + 5);
+        if (to <= from) throw Error('Add audio first.');
+        const buffer = await render(F.p, from, to, {
+          channels: channels(F.p),
+          rate: ctx.sampleRate,
+          strict: true,
+        });
+        if (audio !== ctx) return;
+        display(buffer, 0, buffer.length);
+        const [left, right] = [...root.querySelectorAll('[data-pair]')].map((node) => +node.value);
+        if (left === right) throw Error('Choose two different channels.');
+        const x = buffer.getChannelData(left),
+          y = buffer.getChannelData(right);
+        const out = ctx.createBuffer(2, buffer.length, ctx.sampleRate);
+        const a = out.getChannelData(0),
+          b = out.getChannelData(1);
+        for (let i = 0; i < buffer.length; i++) {
+          const sample = (x[i] + (mode === 'side' ? -y[i] : y[i])) * 0.5;
+          a[i] = (mode === 'pair' ? x[i] : sample) * F.volume;
+          b[i] = (mode === 'pair' ? y[i] : sample) * F.volume;
+        }
+        const source = ctx.createBufferSource();
+        source.buffer = out;
+        source.connect(ctx.destination);
+        source.onended = () => {
+          if (ctx === audio) stop();
+        };
+        source.start();
+        q('[data-info]').textContent = F.time(from) + ' – ' + F.time(to);
+      } catch (err) {
+        if (ctx === audio || !ctx) {
+          stop();
+          q('[data-info]').textContent = err.message;
+        }
+      }
+    }
+    function build() {
+      stop();
+      analysisData = null;
+      viewCount = 0;
+      root.innerHTML = `<div class="au-mixer au-docked au-analysis stack">
+        ${
+          phase
+            ? `<div class="row au-wrap" ${simple ? 'hidden' : ''}>Compare
+          <select data-pair aria-label="First channel"></select><select data-pair aria-label="Second channel"></select></div>`
+            : ''
+        }
+        ${loud || phase ? '<strong data-value>' + (loud ? 'Integrated loudness' : 'Stereo correlation') + '</strong>' : ''}
+        ${!loud && !phase ? '<div data-bars></div>' : ''}
+        ${!simple && (loud || phase) ? `<canvas class="au-history" width="580" height="${phase ? 280 : 174}" aria-label="${phase ? 'Stereo image' : 'Loudness history'}"></canvas><span data-parts class="muted"></span>` : ''}
+        ${pro && loud ? '<span class="muted">400 ms in mint · 3 s in amber</span><label data-aim hidden class="row au-wrap">Target LUFS <input type="number" min="-70" max="0" step=".1" value="-16"> <output></output></label>' : ''}
+        <div class="row au-wrap">
+          ${loud ? '<select data-length aria-label="Analysis duration"><option value="project">Entire mix</option><option value="ab">A/B range</option><option value="short">Next 5 s</option></select>' : ''}
+          <button data-scan>${F.icon('audio-lines')}${loud ? 'Measure' : 'Measure 5 s'}</button>
+          <button data-cancel hidden>Cancel</button>
+          ${loud && pro ? '<button hidden data-save-analysis>Save report</button>' : ''}
+          ${phase ? `<button data-audition="pair">Pair</button><button data-audition="mid">Mono</button>${pro ? '<button data-audition="side">Side</button>' : ''}<button data-stop>Stop</button>` : ''}
+          ${!phase && !loud ? '<button data-reset-peak>Clear peaks</button>' : ''}
+        </div>
+        <progress hidden value="0" max="1"></progress>
+        <span data-info class="muted">${loud ? 'Gated K-weighted mix · 48 kHz' : phase ? 'Play the timeline or measure the next 5 seconds.' : 'Play for live levels. Numbers hold sample peaks.'}</span>
+        </div>`;
+      chooseChannels(channels(F.p));
+      q('[data-scan]').onclick = scan;
+      q('[data-cancel]').onclick = () => {
+        stop();
+        q('[data-info]').textContent = 'Cancelled';
+      };
+      if (phase) {
+        for (const select of root.querySelectorAll('[data-pair]'))
+          select.onchange = () => {
+            selection = [...root.querySelectorAll('[data-pair]')].map((node) => +node.value);
+            scan();
+          };
+        for (const btn of root.querySelectorAll('[data-audition]'))
+          btn.onclick = () => preview(btn.dataset.audition);
+        q('[data-stop]').onclick = stop;
+      } else if (!loud) q('[data-reset-peak]').onclick = build;
+      else if (pro)
+        q('[data-save-analysis]').onclick = () => {
+          if (analysisData)
+            F.download(
+              new Blob([JSON.stringify(analysisData, null, 2)], { type: 'application/json' }),
+              'Fusideo-loudness.json'
+            );
+        };
+    }
+    let signature = '';
+    function refresh() {
+      // Keep a completed report when navigating around the same edit.
+      const mix = JSON.stringify([
+        F.p.master,
+        F.p.tracks,
+        F.p.clips.map((c) => [
+          c.id,
+          c.assetId,
+          c.trackId,
+          c.in,
+          c.duration,
+          c.start,
+          c.speed,
+          c.reverse,
+          c.ranges,
+          c.muted,
+          c.audioStream,
+          c.repairs,
+          c.audio,
+          c.fx?.filter((f) => f.type === 'speed'),
+        ]),
+      ]);
+      if (mix !== signature) {
+        signature = mix;
+        build();
+      }
+    }
+    function teardown() {
+      stop();
+      root.removeEventListener('tick', tick);
+      root.removeEventListener('refresh', refresh);
+      root.removeEventListener('dispose', teardown);
+    }
+    root.addEventListener('tick', tick);
+    root.addEventListener('refresh', refresh);
+    root.addEventListener('dispose', teardown);
+    refresh();
+    return teardown;
+  }
+  function mountSpeakerTest(root, detail) {
+    const simple = detail === 'simple',
+      pro = detail === 'professional';
+    let audio = null,
+      timer = 0,
+      displayed = 0;
+    const q = (selector) => root.querySelector(selector);
+    function stop() {
+      if (stopLocalAudio === stop) stopLocalAudio = null;
+      clearInterval(timer);
+      timer = 0;
+      if (audio) audio.close().catch(() => {});
+      audio = null;
+      for (const node of root.querySelectorAll('[data-speaker]')) node.classList.remove('au-active');
+      if (q('[data-status]')) q('[data-status]').textContent = 'Ready';
+    }
+    async function test(channel) {
+      F.pause();
+      stopLocalAudio?.();
+      stop();
+      stopLocalAudio = stop;
+      let ctx;
+      try {
+        ctx = audio = new AudioContext();
+        await ctx.resume();
+        if (ctx !== audio) return;
+        const capacity = ctx.destination.maxChannelCount || 2;
+        const requested = channels(F.p);
+        const count = capacity >= requested ? requested : 2;
+        q('[data-device]').textContent =
+          'Device reports ' + capacity + ' channels' + (count < requested ? ' · stereo test only' : '');
+        for (const btn of root.querySelectorAll('[data-speaker]')) btn.disabled = +btn.dataset.speaker >= count;
+        if (channel >= count) throw Error('This device exposes stereo only. Choose a front speaker.');
+        ctx.destination.channelCount = count;
+        ctx.destination.channelInterpretation = 'discrete';
+        const length = Math.floor(ctx.sampleRate * 0.75);
+        const plan = channel === -1 ? Array.from({ length: count }, (_, i) => i) : [channel];
+        const tone = ctx.createBuffer(count, length * plan.length, ctx.sampleRate);
+        const amplitude = linear(pro ? +q('[data-test-level]').value : -30) * (F.volume ?? 1);
+        plan.forEach((c, i) => {
+          const samples = tone.getChannelData(c);
+          const hz = c === 3 ? 70 : pro ? +q('[data-test-hz]').value : 440;
+          const span = Math.floor(length * 0.7);
+          for (let j = 0; j < span; j++) {
+            const envelope = Math.min(1, Math.min(j, span - 1 - j) / (0.018 * ctx.sampleRate));
+            samples[i * length + j] = Math.sin((2 * Math.PI * j * hz) / ctx.sampleRate) * amplitude * envelope;
+          }
+        });
+        const source = ctx.createBufferSource();
+        source.buffer = tone;
+        source.channelInterpretation = 'discrete';
+        source.connect(ctx.destination);
+        source.onended = () => {
+          if (ctx === audio) stop();
+        };
+        const started = ctx.currentTime;
+        const highlight = () => {
+          const playing = plan[Math.floor(((ctx.currentTime - started) * ctx.sampleRate) / length)];
+          if (playing == null) return;
+          q('[data-status]').textContent = 'Testing ' + speakerNames[playing].toLowerCase();
+          for (const btn of root.querySelectorAll('[data-speaker]'))
+            btn.classList.toggle('au-active', +btn.dataset.speaker === playing);
+        };
+        source.start();
+        highlight();
+        timer = setInterval(highlight, 60);
+      } catch (err) {
+        if (audio === ctx || !ctx) {
+          stop();
+          q('[data-device]').textContent = err.message;
+        }
+      }
+    }
+    function refresh() {
+      if (displayed === channels(F.p)) return;
+      displayed = channels(F.p);
+      stop();
+      root.innerHTML = `<div class="au-mixer au-docked au-analysis stack">
+        <div class="row au-wrap"><b class="grow">${displayed === 2 ? 'Stereo' : displayed === 6 ? '5.1 surround' : '7.1 surround'}</b><button data-output>Monitor output</button></div>
+        <div class="au-speaker-check">${speakers
+          .slice(0, displayed)
+          .map(
+            (name, i) =>
+              `<button data-speaker="${i}" title="${speakerNames[i]}"><b>${simple ? speakerNames[i] : name}</b>${simple ? '' : '<small>' + speakerNames[i] + '</small>'}</button>`
+          )
+          .join('')}</div>
+        ${
+          pro
+            ? `<div class="row au-wrap"><label>Level <select data-test-level>${options({ '-42': '−42 dBFS', '-36': '−36 dBFS', '-30': '−30 dBFS', '-24': '−24 dBFS' }, '-30')}</select></label>
+        <label>Tone <select data-test-hz>${options({ 220: '220 Hz', 440: '440 Hz', 1000: '1 kHz' }, '440')}</select></label></div>`
+            : ''
+        }
+        <div class="row au-wrap"><button data-all>${F.icon('play')} Test in order</button>
+        <button data-stop>Stop</button><span data-status role="status">Ready</span></div>
+        <span class="muted" data-device>Select a speaker to play a quiet tone directly to it. ${displayed > 2 ? 'LFE uses 70 Hz.' : ''}</span></div>`;
+      for (const btn of root.querySelectorAll('[data-speaker]')) btn.onclick = () => test(+btn.dataset.speaker);
+      q('[data-all]').onclick = () => test(-1);
+      q('[data-stop]').onclick = stop;
+      q('[data-output]').onclick = () => {
+        stop();
+        F.monitorOutput().catch(F.error);
+      };
+    }
+    function teardown() {
+      stop();
+      root.removeEventListener('dispose', teardown);
+      root.removeEventListener('refresh', refresh);
+    }
+    root.addEventListener('dispose', teardown);
+    root.addEventListener('refresh', refresh);
+    refresh();
+    return teardown;
+  }
+
+  // Repairs are clip-relative, before EQ, sends and the master bus. A short
+  // pre-roll settles the notch state; crossfades protect both selection edges.
+  function repairSamples(data, regions, offset, rate) {
+    if (!Array.isArray(regions)) return;
+    for (const r of regions) {
+      if (r.disabled || !(r.end > r.start)) continue;
+      const begin = Math.round(r.start * rate) - offset,
+        end = Math.round(r.end * rate) - offset;
+      if (begin >= data[0].length || end <= 0) continue;
+      const start = Math.max(0, begin),
+        stop = Math.min(data[0].length, end);
+      if (r.interpolate && end - begin <= rate * 0.05) {
+        for (const samples of data) {
+          const left = samples[start - 1] ?? samples[start],
+            right = samples[stop] ?? left;
+          for (let j = start; j < stop; j++)
+            samples[j] = left + ((right - left) * (j + 1 - start)) / (stop + 1 - start);
+        }
+        continue;
+      }
+      const low = range(+r.low, 20, 19999),
+        high = range(+r.high, low + 1, 20000),
+        db = range(+r.db, -42, 0);
+      if (!Number.isFinite(low + high + db)) continue;
+      const pad = Math.max(0, start - Math.round(rate * 0.22));
+      const wet = data.map((channel) => channel.slice(pad, stop));
+      const centre = Math.sqrt(low * high);
+      for (let harmonic = 1; harmonic <= (r.harmonics ? 6 : 1); harmonic++) {
+        if (centre * harmonic > rate * 0.485) break;
+        biquad(wet, rate, 'peak', centre * harmonic, range((centre * harmonic) / (high - low), 0.1, 70), db);
+      }
+      const fade = Math.max(1, Math.min((end - begin) / 4, rate * 0.008));
+      for (let c = 0; c < data.length; c++) {
+        const channel = data[c];
+        for (let j = start; j < stop; j++) {
+          const weight = Math.min(1, (j - begin) / fade, (end - 1 - j) / fade);
+          channel[j] += (wet[c][j - pad] - channel[j]) * weight;
+        }
+      }
+    }
+  }
+
+  function spectrumImage(canvas, buffer) {
+    // Radix-2 FFT over Hann windows. Logarithmic bands retain their strongest bin.
+    const n = 4096,
+      w = canvas.width,
+      h = canvas.height;
+    const g = canvas.getContext('2d'),
+      pixels = g.createImageData(w, h);
+    const reversed = new Uint16Array(n),
+      windowing = new Float32Array(n),
+      sine = new Float64Array(n),
+      cosine = new Float64Array(n);
+    const real = new Float32Array(n),
+      imaginary = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const angle = (2 * Math.PI * i) / n;
+      windowing[i] = 0.5 - 0.5 * Math.cos(angle);
+      sine[i] = -Math.sin(angle);
+      cosine[i] = Math.cos(angle);
+      reversed[i] = (reversed[i >> 1] >> 1) | ((i & 1) << (Math.log2(n) - 1));
+    }
+    const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+    const channel = channels.reduce((best, data) => {
+      let a = 0,
+        b = 0;
+      for (let i = 0; i < data.length; i += 31) {
+        a += Math.abs(best[i]);
+        b += Math.abs(data[i]);
+      }
+      return b > a ? data : best;
+    });
+    for (let col = 0; col < w; col++) {
+      const start = Math.round((buffer.length * (col + 0.5)) / w) - n / 2;
+      for (let i = 0; i < n; i++) real[reversed[i]] = windowing[i] * (channel[start + i] || 0);
+      imaginary.fill(0);
+      for (let size = 2; size <= n; size *= 2) {
+        const half = size / 2;
+        for (let block = 0; block < n; block += size)
+          for (let i = block; i < block + half; i++) {
+            const j = i + half,
+              k = ((i - block) * n) / size;
+            const re = real[j] * cosine[k] - imaginary[j] * sine[k];
+            const im = real[j] * sine[k] + imaginary[j] * cosine[k];
+            real[j] = real[i] - re;
+            imaginary[j] = imaginary[i] - im;
+            real[i] += re;
+            imaginary[i] += im;
+          }
+      }
+      for (let row = 0; row < h; row++) {
+        const bin = (y) => Math.max(1, Math.round((20 * 1000 ** (1 - y / h) * n) / buffer.sampleRate));
+        const low = bin(row + 1),
+          high = bin(row);
+        let power = 0;
+        for (let j = low; j <= Math.min(n / 2, high); j++)
+          power = Math.max(power, real[j] * real[j] + imaginary[j] * imaginary[j]);
+        const level = range((dB((4 * Math.sqrt(power)) / n) + 88) / 83, 0, 1);
+        const index = (row * w + col) * 4;
+        pixels.data[index] = 10 + level * level * 200;
+        pixels.data[index + 1] = 18 + 230 * level;
+        pixels.data[index + 2] = 30 + Math.sin(2.3 * level) * 155;
+        pixels.data[index + 3] = 255;
+      }
+    }
+    g.putImageData(pixels, 0, 0);
+    g.fillStyle = 'rgba(10,18,38,.60)';
+    g.fillRect(0, 0, 49, h);
+    g.fillStyle = '#fff';
+    g.font = '12px system-ui';
+    for (const hz of [50, 100, 250, 500, 1000, 2000, 5000, 10000])
+      g.fillText(formatHz(hz) + ' Hz', 4, h * (1 - Math.log10(hz / 20) / 3) + 4);
+  }
+
+  function mountRepair(root, detail, config) {
+    let job = null,
+      audio = null,
+      lastSignature = '',
+      lastAsset,
+      clip,
+      seriesStart = 0,
+      seriesEnd = 1;
+    const simple = detail === 'simple',
+      pro = detail === 'professional';
+    const q = (s) => root.querySelector(s);
+    const data = (k) => q('[data-value="' + k + '"]');
+    const message = (text) => {
+      if (q('[data-message]')) q('[data-message]').textContent = text;
+    };
+    function stop() {
+      job?.abort();
+      job = null;
+      if (audio) audio.close().catch(() => {});
+      audio = null;
+      if (stopLocalAudio === stop) stopLocalAudio = null;
+      if (q('[data-stop]')) q('[data-stop]').hidden = true;
+    }
+    function getRegion() {
+      const r = {};
+      for (const key of ['start', 'end', 'low', 'high', 'db']) r[key] = numeric(data(key));
+      r.harmonics = q('[data-harmonics]')?.checked || false;
+      r.interpolate = q('[data-preset]').value === 'click';
+      return r;
+    }
+    function position() {
+      const r = getRegion();
+      const rect = q('.au-selection');
+      const x = (t) => range((t - seriesStart) / (seriesEnd - seriesStart), 0, 1) * 100;
+      const y = (hz) => 100 * (1 - Math.log10(hz / 20) / 3);
+      rect.style.left = x(r.start) + '%';
+      rect.style.width = Math.max(0, x(r.end) - x(r.start)) + '%';
+      rect.style.top = y(r.high) + '%';
+      rect.style.height = Math.max(0, y(r.low) - y(r.high)) + '%';
+      rect.hidden = x(r.start) >= x(r.end);
+      q('[data-area]').textContent =
+        r.start.toFixed(3) +
+        ' – ' +
+        r.end.toFixed(3) +
+        ' s' +
+        (r.interpolate ? ' · Interpolate' : ' · ' + r.low + '–' + r.high + ' Hz');
+    }
+    function validate(r) {
+      if (!(r.end > r.start)) throw Error('Set the end after the start.');
+      if (r.interpolate && r.end - r.start > 0.050001) throw Error('Keep a click repair within 50 ms.');
+      if (!r.interpolate && !(r.high > r.low)) throw Error('Choose a higher upper frequency.');
+    }
+    function put(key, num) {
+      data(key).value = round(num);
+    }
+    function applyPreset() {
+      const choice = q('[data-preset]').value;
+      const click = choice === 'click';
+      const [lo, hi, db] = {
+        hum: [46, 54, -24],
+        mains: [56, 64, -24],
+        hiss: [4300, 17000, -10],
+        click: [20, 20000, -24],
+        tone: [500, 1600, -16],
+      }[choice];
+      put('low', lo);
+      put('high', hi);
+      put('db', db);
+      q('[data-harmonics]').checked = ['hum', 'mains'].includes(choice);
+      q('[data-band-controls]').hidden = click || simple;
+      if (click) {
+        const t = range(F.t - clip.start, 0, clip.duration);
+        put('start', Math.max(0, t - 0.003));
+        put('end', Math.min(clip.duration, t + 0.003));
+      } else if (!q('[data-selection-range]').checked) {
+        put('start', 0);
+        put('end', clip.duration);
+      }
+      position();
+    }
+    async function analyse() {
+      stop();
+      const id = (job = new AbortController());
+      seriesStart = range(F.t - clip.start - 2, 0, Math.max(0, clip.duration - 10));
+      seriesEnd = Math.min(seriesStart + 10, clip.duration);
+      const canvas = q('canvas');
+      message('Reading the selected clip…');
+      q('[data-stop]').hidden = false;
+      try {
+        const isolated = {
+          ...clip,
+          muted: false,
+          start: 0,
+          trackId: 'clip',
+          audio: { ...clip.audio, normalize: false },
+        };
+        const p = { master: { channels: 2 }, tracks: [{ id: 'clip' }], clips: [isolated] };
+        const buffer = await render(p, seriesStart, seriesEnd, {
+          channels: 2,
+          strict: true,
+          rate: 48000,
+          signal: id.signal,
+        });
+        abort(id.signal);
+        spectrumImage(canvas, buffer);
+        q('[data-span]').textContent = round(seriesStart) + ' – ' + round(seriesEnd) + ' s · clip time';
+        position();
+        message(
+          simple
+            ? 'Choose a repair and listen before applying.'
+            : 'Drag on the spectrum to select a time and frequency range.'
+        );
+      } catch (err) {
+        if (err.name !== 'AbortError') message(err.message);
+      } finally {
+        if (job === id) stop();
+      }
+    }
+    async function listen(mode) {
+      let ctx;
+      try {
+        const region = getRegion();
+        validate(region);
+        stopLocalAudio?.();
+        stop();
+        F.pause();
+        stopLocalAudio = stop;
+        const signal = (job = new AbortController()).signal;
+        q('[data-stop]').hidden = false;
+        ctx = audio = new AudioContext();
+        await ctx.resume();
+        abort(signal);
+        const at = range(F.t - clip.start, region.start, Math.max(region.start, region.end - 0.1));
+        const from = Math.max(0, (region.end - region.start > 4 ? at : region.start) - 0.25);
+        const to = Math.min(clip.duration, from + 5, region.end + 0.4);
+        const isolated = { ...clip, start: 0, muted: false, trackId: 'clip' };
+        const p = { master: { channels: 2 }, tracks: [{ id: 'clip' }], clips: [isolated] };
+        const mix = () => render(p, from, to, { channels: 2, rate: ctx.sampleRate, strict: true, signal });
+        const before = mode === 'after' ? null : await mix();
+        abort(signal);
+        isolated.repairs = [...(clip.repairs || []), region];
+        const buffer = mode === 'before' ? before : await mix();
+        abort(signal);
+        for (let c = 0; c < buffer.numberOfChannels; c++) {
+          const samples = buffer.getChannelData(c);
+          for (let i = 0; i < samples.length; i++)
+            samples[i] = (mode === 'removed' ? before.getChannelData(c)[i] - samples[i] : samples[i]) * F.volume;
+        }
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.onended = () => {
+          if (ctx === audio) stop();
+        };
+        source.start();
+        message('Clip ' + mode + ' · ' + round(from) + ' – ' + round(to) + ' s');
+      } catch (err) {
+        if (err.name !== 'AbortError' && (!ctx || audio === ctx)) {
+          if (!ctx || audio === ctx) stop();
+          message(err.message);
+        }
+      }
+    }
+    function build() {
+      const track = F.p.tracks.find((t) => t.id === config.trackId);
+      const next = config.clipId
+        ? F.p.clips.find((c) => c.id === config.clipId)
+        : track
+          ? F.p.clips.find((c) => c.trackId === track.id && c.start <= F.t && c.start + c.duration > F.t)
+          : F.clip();
+      const source = F.asset(next?.assetId);
+      const locked = next && F.trackOf(next)?.locked;
+      const signature = JSON.stringify([
+        next?.id,
+        next?.start,
+        next?.duration,
+        next?.in,
+        next?.reverse,
+        next?.speed,
+        next?.audioStream,
+        next?.audio,
+        next?.repairs,
+        next?.fx?.filter((f) => f.type === 'speed'),
+        locked,
+      ]);
+      const unchanged = next && signature === lastSignature && lastAsset === source;
+      clip = next;
+      if (unchanged) return;
+      lastSignature = signature;
+      lastAsset = source;
+      stop();
+      if (!clip || !source || source.offline || !hasSource({ ...clip, muted: false }) || locked) {
+        root.innerHTML =
+          '<div class="section muted">' +
+          (locked ? 'Unlock the track to repair its audio.' : 'Select a linked clip with audio.') +
+          '</div>';
+        return;
+      }
+      const field = (key, label, val, min, max, step) =>
+        `<label class="field">${label}<input data-value="${key}" value="${val}" type="number" min="${min}" max="${max}" step="${step}"></label>`;
+      root.innerHTML = `<div class="au-mixer au-docked stack au-repair">
+        <div class="row au-wrap"><strong class="grow au-truncate">${F.esc(source.name)}</strong>
+        <button data-scan>Scan at playhead</button></div>
+        <div class="au-spectrum"><canvas width="468" height="230" aria-label="Frequency over time"></canvas><i class="au-selection" hidden></i></div>
+        <small data-span></small>
+        <div class="row au-wrap"><select data-preset aria-label="Repair type">
+        <option value="hum">50 Hz hum</option><option value="mains">60 Hz hum</option>
+        <option value="hiss">Soften hiss</option><option value="click">Click at playhead</option><option value="tone">Selected band</option></select>
+        <label class="au-check"><input data-selection-range type="checkbox">A/B range</label></div>
+        <div class="au-pair" ${simple ? 'hidden' : ''}>${field('start', 'Start · s', 0, 0, clip.duration, 0.001)}${field('end', 'End · s', clip.duration, 0, clip.duration, 0.001)}</div>
+        <div class="au-pair" data-band-controls>${field('low', 'Low · Hz', 46, 20, 19999, 1)}${field('high', 'High · Hz', 54, 21, 20000, 1)}
+          ${field('db', 'Cut · dB', -24, -42, 0, 1)}
+          <label class="au-check"><input data-harmonics type="checkbox">6 harmonics</label></div>
+        <span data-area></span>
+        <div class="row au-wrap"><button data-listen="before">Before</button><button data-listen="after">After</button>
+        ${pro ? '<button data-listen="removed">Removed sound</button>' : ''}<button data-stop hidden>Stop</button>
+        <button class="primary" data-apply>Apply repair</button></div><span data-message class="muted"></span>
+        ${(clip.repairs || []).map((r, i) => `<div class="row au-wrap"><span class="grow">${round(r.start)}–${round(r.end)} s · ${r.interpolate ? 'Click' : round(r.low) + '–' + round(r.high) + ' Hz'}</span><button data-disable="${i}">${r.disabled ? 'Enable' : 'Bypass'}</button><button data-remove="${i}">Remove</button></div>`).join('')}
+      </div>`;
+      q('[data-preset]').onchange = applyPreset;
+      q('[data-selection-range]').onchange = (e) => {
+        const left = Math.max(0, F.a - clip.start),
+          right = Math.min(clip.duration, F.b - clip.start);
+        if (e.target.checked && !(F.a != null && right > left)) {
+          e.target.checked = false;
+          message('Set A and B within this clip first.');
+          return;
+        }
+        put('start', e.target.checked ? left : 0);
+        put('end', e.target.checked ? right : clip.duration);
+        position();
+      };
+      for (const control of root.querySelectorAll('[data-value]')) control.oninput = position;
+      q('[data-scan]').onclick = analyse;
+      q('[data-stop]').onclick = () => {
+        stop();
+        message('Stopped');
+      };
+      for (const btn of root.querySelectorAll('[data-listen]')) btn.onclick = () => listen(btn.dataset.listen);
+      q('[data-apply]').onclick = () => {
+        try {
+          const r = getRegion();
+          validate(r);
+          (clip.repairs ??= []).push(r);
+          F.commit('Repair clip audio');
+        } catch (err) {
+          message(err.message);
+        }
+      };
+      for (const btn of root.querySelectorAll('[data-remove]'))
+        btn.onclick = () => {
+          clip.repairs.splice(+btn.dataset.remove, 1);
+          F.commit('Remove repair');
+        };
+      for (const btn of root.querySelectorAll('[data-disable]'))
+        btn.onclick = () => {
+          const r = clip.repairs[+btn.dataset.disable];
+          r.disabled = !r.disabled;
+          F.commit('Bypass repair');
+        };
+      const canvas = q('canvas');
+      const locate = (e) => {
+        const box = canvas.getBoundingClientRect();
+        const x = range((e.clientX - box.left) / box.width, 0, 1),
+          y = range((e.clientY - box.top) / box.height, 0, 1);
+        return [seriesStart + x * (seriesEnd - seriesStart), Math.round(20 * 1000 ** (1 - y))];
+      };
+      let anchor;
+      canvas.onpointerdown = (e) => {
+        anchor = locate(e);
+        canvas.setPointerCapture(e.pointerId);
+        q('[data-preset]').value = 'tone';
+        q('[data-band-controls]').hidden = simple;
+        q('[data-harmonics]').checked = q('[data-selection-range]').checked = false;
+      };
+      canvas.onpointermove = (e) => {
+        if (!canvas.hasPointerCapture(e.pointerId)) return;
+        const [t, hz] = locate(e);
+        put('start', Math.min(t, anchor[0]));
+        put('end', Math.max(t, anchor[0]));
+        put('low', Math.min(hz, anchor[1]));
+        put('high', Math.max(hz, anchor[1]));
+        position();
+      };
+      applyPreset();
+      analyse();
+    }
+    function teardown() {
+      stop();
+      root.removeEventListener('dispose', teardown);
+      root.removeEventListener('refresh', build);
+    }
+    root.addEventListener('dispose', teardown);
+    root.addEventListener('refresh', build);
+    build();
+    return teardown;
+  }
+
+  function mountDesk(root, kind, detail = 'professional', config = {}) {
+    if (kind === 'spectral') return mountRepair(root, detail, config);
+    if (kind === 'speakerTest') return mountSpeakerTest(root, detail);
+    if (['phase', 'meters', 'loudness'].includes(kind)) return mountAnalysis(root, kind, detail);
+    return mixer({
+      ...config,
+      clipId: config.clipId || root.dataset.clipId,
+      trackId: config.trackId || root.dataset.trackId,
+      host: root,
+      part: kind,
+      detail,
+    });
+  }
+
   function mixer(config = {}) {
-    const p = F.p;
-    p.master ??= {};
-    const selected = F.clip();
-    const clip = p.clips.find((c) => c.id === config.clipId) || selected;
-    const clipTarget = clip && hasSource({ ...clip, muted: false }) ? clip : null;
-    const chosen =
-      p.tracks.find((t) => t.id === clip?.trackId) || p.tracks.find((t) => t.type === 'audio') || p.master;
-    const dialog = F.dialog('Audio mixer', '', { wide: true });
-    const entries = [{ item: p.master, kind: 'master' }, ...p.tracks.map((item) => ({ item, kind: 'track' }))];
-    if (clipTarget) entries.push({ item: clipTarget, kind: 'clip' });
-    let target = config.clipId && clipTarget ? clipTarget : chosen;
-    let tab = config.tab || 'spatial',
+    const dialog = config.host || F.dialog('Audio mixer', '', { wide: true });
+    const detail = config.detail || 'professional';
+    const fixedTab = { eq: 'eq', dynamics: 'dynamics', panner: 'spatial', routing: 'speakers' }[config.part];
+    const simple = detail === 'simple';
+    let tab = config.tab || fixedTab || (config.host ? 'console' : 'spatial'),
       param = config.key || 'pan',
       cursor = null,
       curve = 'linear';
+    let p,
+      clipTarget,
+      target,
+      entries,
+      tickControls = null;
+    let pinned = config.trackId || config.clipId || '';
+    function refresh() {
+      if (p && p !== F.p) cursor = null;
+      p = F.p;
+      p.master ??= {};
+      const selected = F.clip();
+      const clip = p.clips.find((c) => c.id === pinned) || selected;
+      clipTarget = clip && hasSource({ ...clip, muted: false }) ? clip : null;
+      entries = [{ item: p.master, kind: 'master' }, ...p.tracks.map((item) => ({ item, kind: 'track' }))];
+      if (clipTarget) entries.push({ item: clipTarget, kind: 'clip' });
+      const locked = pinned === 'master' ? p.master : entries.find(({ item }) => item.id === pinned)?.item;
+      if (!locked) pinned = '';
+      const track = p.tracks.find((t) => t.id === clipTarget?.trackId) || p.tracks.find((t) => t.type === 'audio');
+      const next = locked || (fixedTab && clipTarget) || track || p.master;
+      if (target !== next) cursor = null;
+      target = next;
+      frame();
+    }
     let monitor = null,
       meterFrame = 0,
       resetPin = null;
@@ -1174,6 +2386,7 @@
       return (cursor ?? F.t) >= F.duration() ? 0 : (cursor ?? F.t);
     }
     function stop() {
+      if (stopLocalAudio === stop) stopLocalAudio = null;
       if (meterFrame) cancelAnimationFrame(meterFrame);
       if (resetPin) resetPin();
       resetPin = null;
@@ -1183,7 +2396,22 @@
       }
       if (qs('[data-monitor]')) qs('[data-monitor]').innerHTML = F.icon('play') + ' Monitor mix · 5 s';
     }
-    dialog.addEventListener('dispose', stop);
+    const tick = () => {
+      if (monitor && F.playing) stop();
+      if (!monitor) tickControls?.();
+    };
+    function unmount() {
+      stop();
+      tickControls = null;
+      dialog.removeEventListener('dispose', unmount);
+      dialog.removeEventListener('tick', tick);
+      dialog.removeEventListener('refresh', refresh);
+    }
+    dialog.addEventListener('dispose', unmount);
+    if (config.host) {
+      dialog.addEventListener('tick', tick);
+      dialog.addEventListener('refresh', refresh);
+    }
     async function audition() {
       if (monitor) return stop();
       F.pause();
@@ -1193,6 +2421,8 @@
         F.toast('Add a clip to the timeline first.');
         return;
       }
+      stopLocalAudio?.();
+      stopLocalAudio = stop;
       qs('[data-monitor]').innerHTML = F.icon('square') + ' Stop';
       try {
         const context = (monitor = new AudioContext());
@@ -1269,6 +2499,13 @@
     }
     function frame() {
       stop();
+      tickControls = null;
+      const previousScroll = new Map(
+        [...dialog.querySelectorAll('.au-tabs,.au-buses,.au-console,.au-eq-scroll')].map((node) => [
+          node.className,
+          node.scrollLeft,
+        ])
+      );
       const kind = entries.find((v) => v.item === target).kind;
       const a = kind === 'master' ? p.master : (target.audio ??= {});
       const locked = kind === 'clip' ? p.tracks.find((t) => t.id === target.trackId)?.locked : target.locked;
@@ -1281,28 +2518,41 @@
       const list = presets();
       const saved = Object.fromEntries(list.map((preset, i) => [String(i), preset.name]));
       const tabs = {
+        console: 'Faders',
         spatial: 'Placement',
         eq: 'EQ',
         dynamics: 'Dynamics',
         automation: 'Automation',
         speakers: 'Channels',
       };
+      if (simple) {
+        delete tabs.automation;
+        delete tabs.speakers;
+      }
+      const hasFaders = tab === 'console';
+      const protectedSettings =
+        simple && (a.eq || a.routes || Object.values(a.keys || {}).some((points) => points.length));
       const panel = () => {
+        if (hasFaders) return channelStrips(p, detail);
         if (tab === 'spatial') {
           const shortcut =
             clipTarget && kind === 'track' && clipTarget.trackId === target.id
               ? '<div><button data-clip-path>Selected clip · Generate motion</button></div>'
               : '';
-          return spatial(a, t, count, kind) + shortcut;
+          return spatial(a, t, count, kind, detail) + (simple ? '' : shortcut);
         }
-        if (tab === 'eq') return equalizer(a, t);
-        if (tab === 'dynamics') return dynamics(a, t, kind);
-        if (tab === 'speakers') return speakerPanel(a, count);
+        if (tab === 'eq') return equalizer(a, t, detail);
+        if (tab === 'dynamics') return dynamics(a, t, kind, detail);
+        if (tab === 'speakers') return speakerPanel(a, count, detail);
         return motion(a, t, total, param, kind, count, curve);
       };
-      dialog.innerHTML = `<div class="au-mixer">
+      dialog.innerHTML = `<div class="au-mixer au-${detail} ${config.host ? 'au-docked' : ''} ${fixedTab ? 'au-split' : ''} ${hasFaders ? 'au-console-view' : ''}">
         <div class="au-head row au-wrap">
-          <label class="row">Bus <select data-layout aria-label="Mix layout">${options({ 2: 'Stereo', 6: '5.1 surround', 8: '7.1 surround' }, count)}</select></label>
+          ${(fixedTab && !['spatial', 'speakers'].includes(fixedTab)) || simple ? '' : '<label class="row">Bus <select data-layout aria-label="Mix layout">' + options({ 2: 'Stereo', 6: '5.1 surround', 8: '7.1 surround' }, count) + '</select></label>'}
+          <label class="row grow" ${hasFaders ? 'hidden' : ''}><select class="au-target" aria-label="Mix target" data-target>
+            <option value="">Follow selection</option>
+            ${options(Object.fromEntries(entries.map(({ item, kind: k }) => [item.id || 'master', label(item, k)])), pinned)}
+          </select></label>
         <span class="muted grow" data-device>From ${F.time(monitorStart())}</span>
           <button class="primary" data-monitor>${F.icon('play')} Monitor mix · 5 s</button>
         </div>
@@ -1327,19 +2577,22 @@
             <div class="au-levels" data-levels></div>
           </aside>
           <div class="au-strip stack">
-            <div class="row au-wrap"><strong class="grow au-truncate" title="${F.esc(label(target, kind))}">${F.esc(label(target, kind))}</strong>
+            <div class="row au-wrap" ${hasFaders ? 'hidden' : ''}><strong class="grow au-truncate" title="${F.esc(label(target, kind))}">${F.esc(label(target, kind))}</strong>
               ${kind !== 'master' ? `<label class="au-check"><input data-silence type="checkbox" ${target[kind === 'clip' ? 'muted' : 'mute'] ? 'checked' : ''} ${locked ? 'disabled' : ''}>Mute</label>` : ''}
               ${kind === 'track' ? `<label class="au-check"><input data-isolate type="checkbox" ${target.solo ? 'checked' : ''} ${locked ? 'disabled' : ''}>Solo</label>` : ''}
             </div>
-            <div class="au-tabs">${Object.entries(tabs)
+            ${protectedSettings && !hasFaders ? '<span class="muted">Detailed settings active</span>' : ''}
+            <div class="au-tabs" ${fixedTab && tab === fixedTab ? 'hidden' : ''}>${Object.entries(
+              fixedTab ? { [fixedTab]: tabs[fixedTab] || 'Channels', automation: 'Automation' } : tabs
+            )
               .map(
                 ([id, name]) =>
                   `<button data-tab="${id}" class="${tab === id ? 'au-tab-current' : ''}">${name}</button>`
               )
               .join('')}</div>
-            <div class="au-panel stack">${locked ? '<div class="muted">Unlock the track to edit its settings.</div>' : panel()}</div>
+            <div class="au-panel stack">${locked && !hasFaders ? '<div class="muted">Unlock the track to edit its settings.</div>' : panel()}</div>
             ${
-              locked
+              locked || fixedTab || hasFaders || simple
                 ? ''
                 : `<div class="au-presets row au-wrap">
               <select data-preset aria-label="Audio preset"><option value="">Audio presets…</option>${options(saved, '')}</select>
@@ -1350,9 +2603,13 @@
           </div>
         </div>
       </div>`;
+      for (const node of dialog.querySelectorAll('.au-tabs,.au-buses,.au-console,.au-eq-scroll'))
+        node.scrollLeft = previousScroll.get(node.className) || 0;
       function save(description) {
+        if (p !== F.p || !dialog.isConnected) return;
+        const current = dialog.firstElementChild;
         F.commit(description);
-        frame();
+        if (current === dialog.firstElementChild && dialog.isConnected) frame();
       }
       function listen(s, type, action) {
         for (const node of dialog.querySelectorAll(s)) node.addEventListener(type, (event) => action(node, event));
@@ -1367,13 +2624,17 @@
         }
         save('Change audio layout');
       });
+      change('[data-target]', (el) => {
+        pinned = el.value;
+        refresh();
+      });
       click('[data-choose]', (el) => {
-        target = entries[+el.dataset.choose].item;
-        cursor = null;
-        frame();
+        pinned = entries[+el.dataset.choose].item.id || 'master';
+        refresh();
       });
       click('[data-clip-path]', () => {
         target = clipTarget;
+        pinned = target.id;
         cursor = null;
         tab = 'automation';
         param = count > 2 ? 'depth' : 'pan';
@@ -1384,7 +2645,25 @@
         cursor = null;
         frame();
       });
+      if (hasFaders) {
+        tickControls = bindStrips(dialog, p, save, (track) => {
+          pinned = track.id || 'master';
+          tab = 'spatial';
+          refresh();
+        });
+        return;
+      }
       if (locked) return;
+      change('[data-dynamics]', (el) => {
+        const presets = {
+          even: { threshold: -24, ratio: 3, attack: 7, release: 180, makeup: 4 },
+          soft: { threshold: -16, ratio: 1.8, attack: 14, release: 120, makeup: 1.5 },
+          off: { ratio: 1, makeup: 0 },
+        };
+        if (!presets[el.value]) return;
+        Object.assign(a, presets[el.value]);
+        save('Set dynamics');
+      });
       change('[data-silence]', (el) => {
         target[kind === 'clip' ? 'muted' : 'mute'] = el.checked;
         save('Mute ' + kind);
@@ -1400,7 +2679,25 @@
         dot.style.top = `${count === 2 ? 50 : 12 + value(a, 'depth', now()) * 0.76}%`;
       }
       pin();
-      bind(dialog, a, now, save, pin);
+      const indicators = [...dialog.querySelectorAll('[data-audio]')].filter((node) =>
+        animated.includes(node.dataset.audio)
+      );
+      const heading = qs('[data-device]');
+      tickControls = () => {
+        if (p !== F.p || cursor != null) return;
+        pin();
+        if (heading) heading.textContent = 'From ' + F.time(monitorStart());
+        for (const node of indicators) {
+          if (!a.keys?.[node.dataset.audio]?.length || node.ownerDocument.activeElement === node) continue;
+          node.value = round(value(a, node.dataset.audio, now()));
+        }
+        const seconds = qs('[data-point-time]');
+        if (seconds && seconds.ownerDocument.activeElement !== seconds) seconds.value = round(now());
+      };
+      bind(dialog, a, now, save, (key) => {
+        pin();
+        if (key === 'eqAmount') drawEQ(qs('.au-eq-graph'), a);
+      });
       const stageNode = qs('.au-stage');
       if (stageNode) {
         const setPan = (event) => {
@@ -1436,6 +2733,7 @@
       if (tab === 'eq') {
         const graph = qs('.au-eq-graph');
         drawEQ(graph, a);
+        if (!simple) enableEqDrag(graph, a, dialog, save, detail);
         change('[data-eq-preset]', (el) => {
           if (!el.value) return;
           a.eq = makeEQ(eqPresets[el.value]);
@@ -1640,7 +2938,8 @@
           };
       });
     }
-    frame();
+    refresh();
+    return unmount;
   }
 
   // Use the same 20 ms RMS and lag convention as batch pairing. For timeline clips,
@@ -1842,6 +3141,8 @@
   }
 
   F.sound = {
+    mountDesk,
+    observePlayback,
     render,
     decode,
     meters,

@@ -74,64 +74,57 @@
     if (l.tracks) root.style.setProperty('--track-height', l.tracks + 'px');
     else root.style.removeProperty('--track-height');
     root.style.fontSize = l.font + 'px';
-    $('layoutName').textContent = l.mode;
-    document.body.classList.toggle('basic', l.mode === 'Basic');
-    $('workspace').classList.toggle('timelineTop', l.timelineTop);
+    $('layoutName').textContent =
+      { simple: 'Simple', intermediate: 'Creator', professional: 'Studio' }[l.detail] || 'Studio';
+    document.body.dataset.detail = l.detail;
     $('rail').style.order = l.railRight ? 1 : 0;
     $('library').classList.toggle('horizontalTools', l.horizontalTools);
     $('timeline').classList.toggle('toolbarBelow', l.toolbarBelow);
-    $('desk').classList.toggle('wideMonitor', l.wideMonitor);
-    l.order.forEach((id, i) => {
-      $(id).style.gridColumn = i * 2 + 1;
-      $(id).style.gridRow = '1';
-    });
-    F.timeline.basic(l.mode === 'Basic');
     F.set('layout', l);
+    F.dock?.syncTheme();
   }
-  const change = (settings) => {
-    Object.assign(F.layout, settings);
-    apply();
-    F.refresh();
-  };
-  F.mobile = (id) => {
-    mobile = id;
-    for (const key of panels) $(key).classList.toggle('mobile-active', key === mobile);
-    $('mobileTabs')
-      .querySelectorAll('button')
-      .forEach((b) => b.classList.toggle('current', b.dataset.panel === id));
-    if (id === 'monitor') F.preview();
-  };
-  F.showLayout = (anchor) => {
-    const basic = F.layout.mode === 'Basic';
+  F.theme = apply;
+  F.showLayout = (anchor) =>
     F.menu(anchor, [
-      ['panels-top-left', 'Studio view', () => change({ mode: 'Studio' }), !basic ? '✓' : ''],
       [
-        'panel-top',
-        'Basic view',
-        () => {
-          change({ mode: 'Basic' });
-          F.bin('media');
-          F.inspector('video');
-        },
-        basic ? '✓' : '',
+        'sliders-vertical',
+        'Professional',
+        () => F.dock.detail('professional'),
+        F.layout.detail === 'professional' ? '✓' : '',
       ],
+      [
+        'sliders-horizontal',
+        'Intermediate',
+        () => F.dock.detail('intermediate'),
+        F.layout.detail === 'intermediate' ? '✓' : '',
+      ],
+      ['panels-top-left', 'Simple', () => F.dock.detail('simple'), F.layout.detail === 'simple' ? '✓' : ''],
       null,
-      ['palette', 'Customise workspace', customise],
-      [
-        'monitor',
-        F.layout.wideMonitor ? 'Show side panels' : 'Focus on preview',
-        () => change({ wideMonitor: !F.layout.wideMonitor }),
-      ],
+      ['palette', 'Appearance & sizing', customise],
+      ['layout-template', 'Workspace presets', () => F.dock.presets()],
       ['save', 'Save profile', saveProfile],
       ...Object.keys(presets()).map((name) => ['user', name, () => restoreProfile(name)]),
       null,
-      ['rotate-ccw', 'Reset layout & theme', () => change(F.clone(defaults))],
+      [
+        'rotate-ccw',
+        'Reset appearance',
+        () => {
+          Object.assign(F.layout, F.clone(defaults));
+          F.dock.detail('professional');
+          apply();
+          F.refresh();
+        },
+      ],
     ]);
-  };
+  F.saveProfile = saveProfile;
+  F.appearance = customise;
   function restoreProfile(name) {
     const s = presets()[name];
     if (!s) return;
-    change(F.clone(s.layout));
+    Object.assign(F.layout, F.clone(defaults), F.clone(s.layout));
+    F.layout.detail ||= F.layout.mode === 'Basic' ? 'simple' : 'professional';
+    apply();
+    F.dock.restore(s.desks);
     F.pause();
     F.rate = s.rate;
     F.volume = s.volume;
@@ -157,6 +150,7 @@
         ...all,
         [name]: {
           layout: F.layout,
+          desks: F.dock.snapshot(),
           rate: F.rate,
           volume: F.volume,
           loop: F.loop,
@@ -182,10 +176,10 @@
         .map(([key, t]) => `<button data-theme="${key}"><i style="background:${t.accent}"></i>${key}</button>`)
         .join('')}</div>
       <div class="row wrap">${colors.map((k, i) => `<label class="row grow"><input type="color" data-k="${k}" value="${l[k]}">${['Canvas', 'Panel', 'Controls', 'Borders', 'Text', 'Labels', 'Accent'][i]}</label>`).join('')}</div>
-      <hr><div class="form-grid"><div class="stack"><strong>Panel order</strong>${l.order.map((p, i) => `<div class="row"><span class="grow">${{ library: 'Media library', monitor: 'Preview', inspector: 'Inspector' }[p]}</span><button class="icon" data-move="${i}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>${icon('chevron-up')}</button><button class="icon" data-down="${i}" aria-label="Move down" ${i === 2 ? 'disabled' : ''}>${icon('chevron-down')}</button></div>`).join('')}
-      ${check('timelineTop', 'Timeline above panels')}${check('railRight', 'Tools after library')}${check('horizontalTools', 'Horizontal library tools')}${check('toolbarBelow', 'Editing controls below timeline')}${check('wideMonitor', 'Focus on preview and timeline')}${check('list', 'List media vertically')}
+      <hr><div class="form-grid"><div class="stack"><strong>Library and editing</strong>
+      ${check('railRight', 'Tools after library')}${check('horizontalTools', 'Horizontal library tools')}${check('toolbarBelow', 'Controls below timeline')}${check('list', 'List media vertically')}
       <label class="field">Preview long edge<select data-k="quality">${[480, 720, 960, 1280, 1920, 3840].map((q) => `<option ${q === l.quality ? 'selected' : ''}>${q}</option>`).join('')}</select></label></div>
-      <div class="stack">${range('height', 'Timeline height', 25, 68)}${range('left', 'Left panel width', 17, 34)}${range('right', 'Right panel width', 17, 34)}${range('tracks', 'Track height · left for automatic', 0, 110, 5)}${range('font', 'Type size', 12, 17)}${range('spacing', 'Control spacing', 7, 22)}${range('gap', 'Panel gap', 3, 14)}${range('radius', 'Corner radius', 0, 15)}</div></div>
+      <div class="stack">${range('tracks', 'Track height · left for automatic', 0, 110, 5)}${range('font', 'Type size', 12, 17)}${range('spacing', 'Control spacing', 7, 22)}${range('gap', 'Panel gap', 3, 14)}${range('radius', 'Corner radius', 0, 15)}</div></div>
       <hr><div class="row wrap">${Object.keys(presets())
         .map(
           (k) =>
@@ -215,7 +209,11 @@
           j = d.move != null ? i - 1 : i + 1;
         [l.order[i], l.order[j]] = [l.order[j], l.order[i]];
       }
-      if (d.cancel != null) change(initial);
+      if (d.cancel != null) {
+        Object.assign(l, initial);
+        apply();
+        F.refresh();
+      }
       if (d.done != null || d.cancel != null) return body.close();
       if (d.save != null) await saveProfile();
       if (d.remove != null) {
@@ -231,71 +229,10 @@
     };
     draw();
   }
-  function split(id, dimension) {
-    const handle = $(id);
-    handle.onpointerdown = (e) => {
-      e.preventDefault();
-      handle.setPointerCapture(e.pointerId);
-      const rect = $('workspace').getBoundingClientRect();
-      handle.onpointermove = (ev) => {
-        const y = (ev.clientY - rect.y) / rect.height;
-        const x = (ev.clientX - rect.x) / rect.width;
-        F.layout[dimension] =
-          dimension === 'height'
-            ? Math.max(24, Math.min(74, (F.layout.timelineTop ? y : 1 - y) * 100))
-            : Math.max(17, Math.min(35, (dimension === 'left' ? x : 1 - x) * 100));
-        root.style.setProperty('--' + dimension, F.layout[dimension] + '%');
-      };
-      handle.onlostpointercapture = () => {
-        handle.onpointermove = null;
-        apply();
-        F.refresh();
-      };
-    };
-  }
+
   F.workspace = () => {
-    split('leftSplit', 'left');
-    split('rightSplit', 'right');
-    split('vertSplit', 'height');
-    for (const id of panels) {
-      const head = document.querySelector(`[data-pane="${id}"]`);
-      head.ondragstart = (e) => {
-        e.dataTransfer.setData('application/x-panel', id);
-      };
-      const target = $(id);
-      target.ondragover = (e) => {
-        if (e.dataTransfer.types.includes('application/x-panel')) {
-          e.preventDefault();
-          target.classList.add('target');
-        }
-      };
-      target.ondragleave = () => target.classList.remove('target');
-      target.ondrop = (e) => {
-        const key = e.dataTransfer.getData('application/x-panel');
-        if (!panels.includes(key)) return;
-        e.preventDefault();
-        target.classList.remove('target');
-        change({ order: F.layout.order.map((k) => (k === id ? key : k === key ? id : k)) });
-      };
-    }
-    $('mobileTabs').innerHTML = [
-      ['library', 'Media', 'files'],
-      ['monitor', 'Preview', 'monitor-play'],
-      ['inspector', 'Inspector', 'sliders-horizontal'],
-      ['mixer', 'Mixer', 'audio-lines'],
-      ['poster', 'Cover', 'image'],
-      ['flows', 'Flows', 'workflow'],
-    ]
-      .map(
-        ([k, t, i]) =>
-          `<button class="ghost" ${panels.includes(k) ? 'data-panel' : 'data-do'}="${k}">${icon(i, 17)}${t}</button>`
-      )
-      .join('');
-    $('mobileTabs').onclick = (e) => {
-      const p = e.target.closest('[data-panel]')?.dataset.panel;
-      if (p) F.mobile(p);
-    };
+    F.layout.detail ||= F.layout.mode === 'Basic' ? 'simple' : 'professional';
     apply();
-    F.mobile(mobile);
+    F.dock.init();
   };
 })();

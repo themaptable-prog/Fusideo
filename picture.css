@@ -1,0 +1,211 @@
+.picture-tool {
+  container-type: inline-size;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.picture-tool .px-content {
+  padding: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.picture-tool .px-body {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.picture-tool .px-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.picture-tool .px-picks {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr));
+}
+.picture-tool .px-clip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-bottom: 2px;
+}
+.picture-tool .px-clip select {
+  flex: 1;
+  min-width: 0;
+}
+.picture-tool .px-picks button {
+  flex-direction: column;
+  font-size: 12px;
+  padding: 7px 5px;
+  min-height: 51px;
+  gap: 5px;
+  width: 100%;
+}
+.picture-tool .px-picks canvas {
+  width: 100%;
+  max-height: 106px;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  display: block;
+  border-radius: calc(var(--radius, 6px) * 0.6);
+  background: var(--bg);
+}
+.picture-tool .px-body button {
+  height: auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-height: 32px;
+}
+.picture-tool :is(select, input, textarea) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.picture-tool .px-field {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.picture-tool .px-field input,
+.picture-tool .px-field select,
+.picture-tool .px-field textarea {
+  color: var(--text);
+  font-size: 13px;
+}
+.picture-tool .px-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 9px;
+}
+.picture-tool .px-slider input[type='range'] {
+  margin: 0;
+  padding: 0;
+}
+.picture-tool .px-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr));
+  gap: 8px;
+}
+.picture-tool .px-view {
+  display: block;
+  width: 100%;
+  max-height: 54vh;
+  object-fit: contain;
+  background: #0a0b0e;
+  border-radius: var(--radius);
+  margin: auto;
+}
+.picture-tool .px-point {
+  cursor: crosshair;
+  touch-action: none;
+  max-height: none;
+}
+.picture-tool .px-note {
+  color: var(--muted);
+  line-height: 1.5;
+  font-size: 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.picture-tool progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.picture-tool summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 10px 0;
+  font-size: 12px;
+}
+.picture-tool .px-field textarea {
+  min-height: 75px;
+  resize: vertical;
+  padding: 8px;
+}
+.picture-tool .px-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.picture-tool .px-check input {
+  width: auto;
+}
+.picture-tool .ef-graph canvas {
+  height: clamp(124px, 24vh, 280px);
+}
+.picture-tool .ef-scopes {
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+}
+.picture-tool .ef-scopes canvas {
+  height: auto;
+  aspect-ratio: 16/9;
+}
+.picture-tool .ef-scrub {
+  gap: 6px;
+}
+.picture-tool .ef-scrub input {
+  min-width: 0;
+}
+.picture-tool .ef-exposure {
+  font-variant-numeric: tabular-nums;
+}
+.picture-tool .px-progress {
+  display: grid;
+  gap: 6px;
+}
+.picture-tool .px-path {
+  color: var(--accent);
+  font-weight: 550;
+}
+@container (max-width:224px) {
+  .picture-tool .px-content {
+    padding: 7px;
+    gap: 7px;
+  }
+  .picture-tool .px-slider {
+    grid-template-columns: 1fr;
+  }
+  .picture-tool .px-clip {
+    flex-wrap: wrap;
+  }
+  .picture-tool .px-clip select {
+    flex-basis: 100%;
+  }
+}
+@container (min-width:490px) {
+  .picture-tool .px-bands {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+@media (pointer: coarse) {
+  .picture-tool .px-body button,
+  .picture-tool select,
+  .picture-tool .px-field input {
+    min-height: 42px;
+  }
+}
+.picture-tool.px-scope {
+  padding: 12px;
+}
+.picture-tool .px-progress[hidden] {
+  display: none;
+}
+.picture-tool.px-reduced .ef-edit > .ef-row:first-child,
+.picture-tool.px-reduced .ef-edit > .ef-row:nth-child(2) {
+  display: none;
+}

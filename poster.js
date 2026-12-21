@@ -410,16 +410,17 @@
           : '')
     );
   }
-  function open() {
-    F.pause();
+  const mounted = new Set();
+  const draftCache = new WeakMap();
+  function open(container, detail = 'professional', frames = false) {
+    if (!container) F.pause();
     const p = F.p;
     const history = p.posterHistory || [];
     const markers = p.markers || [];
     const fresh = () => ({ ...defaults, value: Math.round(F.t * 10000) / 10000 });
-    let cfg = normalize(p.poster || fresh());
-    const body = F.dialog(
-      'Thumbnail studio',
-      `
+    const draft = container && !frames ? draftCache.get(p) : null;
+    let cfg = normalize(draft && draft.saved === p.poster ? draft.config : p.poster || fresh());
+    const content = `
       <div class="fp-studio">
         <div class="fp-bar">
           <label class="fp-target">Apply to<select data-target>${choices(
@@ -477,9 +478,13 @@
           <button data-download>${F.icon('download')} Save image</button>
           <button data-apply class="primary">${F.icon('check')} Use thumbnail</button>
         </div>
-      </div>`,
-      { wide: true }
-    );
+      </div>`;
+    const body = container || F.dialog('Thumbnail studio', content, { wide: true });
+    if (container) {
+      body.innerHTML = content;
+      body.dataset.fdDetail = detail;
+      body.classList.toggle('fp-frames', frames);
+    }
     const $ = (selector) => body.querySelector(selector);
     const preview = $('[data-canvas]');
     const target = () => markers[$('[data-target]').value] || p;
@@ -583,6 +588,10 @@
       }, debounce);
     }
     body.addEventListener('dispose', () => {
+      if (container && !frames && target() === p && p.poster === originalPoster && !saved) {
+        draftCache.set(p, { saved: p.poster, config: serializable() });
+      }
+      if (container) mounted.delete(chooseFrame);
       closed = true;
       clearTimeout(timer);
     });
@@ -653,7 +662,14 @@
       );
     }
     function sourceFields() {
-      let html = selector('mode', 'Choose frame', modes);
+      const available =
+        detail === 'simple'
+          ? ['time', 'auto', 'image']
+          : detail === 'intermediate'
+            ? ['time', 'auto', 'image', 'percent', 'end', 'source']
+            : Object.keys(modes);
+      const list = Object.entries(modes).filter(([key]) => available.includes(key) || key === cfg.mode);
+      let html = selector('mode', 'Choose frame', list);
       if (cfg.mode === 'image') html += imageSelect('assetId', 'Image', 'Select or open an image');
       if (cfg.mode === 'source' || cfg.mode === 'embedded') {
         const allow = (a) => a.type === 'video' || (a.type === 'audio' && cfg.mode === 'embedded');
@@ -739,6 +755,17 @@
           colour('borderColour', 'Border colour') +
           '</div>';
       }
+      if (detail === 'simple' && tab === 'style')
+        html =
+          selector('fit', 'Framing', { cover: 'Fill & crop', contain: 'Fit entire image' }) +
+          slider('zoom', 'Zoom', 10, 500) +
+          slider('brightness', 'Brightness', 0, 250) +
+          '<button data-centre>Centre & fit</button>';
+      if (detail === 'simple' && tab === 'art')
+        html =
+          label('Title', '<textarea rows="2" data-fp="title">' + F.esc(cfg.title) + '</textarea>') +
+          colour('colour', 'Text colour') +
+          slider('size', 'Type size', 2, 30);
       $('.fp-fields').innerHTML = html;
       body.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('fp-selected', b.dataset.tab === tab));
       $('.fp-fields').scrollTop = 0;
@@ -874,6 +901,27 @@
       drag = null;
     };
     let sheetItems = [];
+    if (frames) {
+      const toolbar = document.createElement('div');
+      toolbar.className = 'fp-bar';
+      toolbar.innerHTML =
+        '<select aria-label="Compare range" data-scope><option value="all">Whole timeline</option><option value="ab">A/B range</option><option value="clip">Selected clip</option></select>' +
+        '<select aria-label="Frame count" data-count><option>4</option><option selected>8</option><option>12</option><option>20</option></select>' +
+        '<button data-best>Best frame</button><button data-go>Seek to frame</button>';
+      $('.fp-left').prepend(toolbar);
+      toolbar.querySelector('[data-best]').onclick = () => {
+        if (!sheetItems.length) return F.toast('Compare frames first');
+        const best = sheetItems.reduce((previous, next) => (next.quality > previous.quality ? next : previous));
+        selectFrame(best.time, false);
+      };
+      toolbar.querySelector('[data-go]').onclick = () => F.seek(current?.time ?? F.t);
+      toolbar.onchange = () => $('[data-compare]').click();
+    }
+    function selectFrame(time, sourceOnly) {
+      chooseFrame(time, sourceOnly);
+      if (frames) for (const choose of mounted) choose(time, false);
+      for (const item of sheetItems) item.frame.parentElement?.classList.toggle('fp-picked', item.time === time);
+    }
     function clearSheet() {
       sheetItems = [];
       $('[data-strip]').replaceChildren();
@@ -887,16 +935,27 @@
         if (!F.duration(scoped)) throw new Error('Add video or choose an original video first.');
         const reader = await F.fx.prepare(scoped);
         try {
-          for (const time of timesFor(scoped, 8)) {
+          let count = +$('[data-count]')?.value || 8;
+          let times = timesFor(scoped, count);
+          const range = $('[data-scope]')?.value;
+          if (range && range !== 'all') {
+            const clip = F.clip();
+            if (range === 'clip' && !clip) throw Error('Select a clip to compare its frames.');
+            const [a, b] = range === 'ab' ? [F.a, F.b] : [clip.start, clip.start + clip.duration];
+            const end = Math.min(F.duration(scoped), b);
+            if (a == null || !(end > a)) throw Error('Set an A/B playback range first.');
+            times = times.map((_, index) => Math.min(lastFrame(scoped), a + ((index + 0.5) * (end - a)) / count));
+          }
+          for (const time of times) {
             if (closed) return;
-            message('Comparing frame ' + (sheetItems.length + 1) + ' of 8');
+            message('Comparing frame ' + (sheetItems.length + 1) + ' of ' + count);
             const frame = surface(scoped, 384);
             await reader.draw(frame, time);
             const button = document.createElement('button');
             button.append(frame, F.time(time));
-            button.onclick = () => chooseFrame(time, sourceOnly);
+            button.onclick = () => selectFrame(time, sourceOnly);
             $('[data-strip]').append(button);
-            sheetItems.push({ frame, time });
+            sheetItems.push({ frame, time, quality: score(frame).quality });
           }
           $('[data-sheet]').hidden = false;
           message('Select a frame to preview it.');
@@ -908,7 +967,7 @@
       cleanFile(p.name + (target() === p ? '' : '-' + (target().name || F.time(target().time))));
     $('[data-sheet]').onclick = () =>
       run(async () => {
-        const sheet = canvas(1600, 520);
+        const sheet = canvas(1600, Math.ceil(sheetItems.length / 4) * 260);
         const g = sheet.getContext('2d');
         g.fillStyle = '#121419';
         g.fillRect(0, 0, sheet.width, sheet.height);
@@ -1015,7 +1074,12 @@
       $('[data-history]').value = '';
       loadSelection({ ...fresh(), value: target() === p ? F.t : target().time });
     };
+    const originalPoster = p.poster;
+    let saved = false;
     function persist(data) {
+      if (p !== F.p || closed) return;
+      saved = true;
+      draftCache.delete(p);
       const destination = target();
       if (destination.poster) {
         p.posterHistory = [destination.poster, ...history].slice(0, 24);
@@ -1023,7 +1087,7 @@
       if (data) destination.poster = data;
       else delete destination.poster;
       F.commit('Thumbnail');
-      body.close();
+      if (!container) body.close();
       F.toast(data ? 'Thumbnail saved in project' : 'Thumbnail cleared');
     }
     $('[data-clear]').onclick = () => persist(null);
@@ -1039,7 +1103,56 @@
         redraw();
       });
     refreshTemplates();
-    loadSelection(cfg);
+    if (container && !frames) mounted.add(chooseFrame);
+    loadSelection(frames ? { ...cfg, mode: 'time', value: F.t, skipDark: false } : cfg);
+    if (frames && F.duration(p)) $('[data-compare]').click();
+    return () => {
+      if (closed || busy) return;
+      currentKey = '';
+      load(120);
+    };
   }
-  F.poster = { open, make, cover, templates, match };
+  function mount(root, kind, detail) {
+    let body, project, poster, markers, assets, refreshFrame;
+    const dispose = () => {
+      if (body) {
+        body.dispatchEvent(new Event('dispose'));
+        body.remove();
+        body = null;
+      }
+    };
+    function refresh() {
+      const key = JSON.stringify(F.p.markers || []);
+      const sourceKey = [...F.assets.values()]
+        .filter((a) => !a.temporary)
+        .map((a) => a.id)
+        .join(',');
+      if (body && project === F.p && poster === F.p.poster && markers === key && assets === sourceKey) {
+        refreshFrame();
+        return;
+      }
+      if (body && project === F.p && poster === F.p.poster && markers === key) {
+        // Keep the upload input alive until it has assigned imported artwork.
+        assets = sourceKey;
+        body.querySelector('.fp-selected')?.click();
+        return;
+      }
+      dispose();
+      project = F.p;
+      poster = F.p.poster;
+      markers = key;
+      assets = sourceKey;
+      body = root.ownerDocument.createElement('div');
+      body.className = 'fp-host';
+      root.append(body);
+      refreshFrame = open(body, detail, kind === 'frames');
+    }
+    refresh();
+    root.addEventListener('refresh', refresh);
+    return () => {
+      root.removeEventListener('refresh', refresh);
+      dispose();
+    };
+  }
+  F.poster = { open: () => open(), mount, make, cover, templates, match };
 })();

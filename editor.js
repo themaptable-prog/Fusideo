@@ -53,10 +53,10 @@
   }
   function about() {
     const body = F.dialog(
-      'Fusideo · v0.01',
+      'Fusideo · v0.02',
       `<div class="stack">
       <img style="width:100%;border-radius:var(--radius)" src="Fusideo-Cover.png" alt="Fusideo">
-      <p>Open the project menu beside the logo to start a blank edit. Import files or folders, drag clips to tracks, then trim their edges. Drag a panel header onto another panel to swap them. Choose Studio or Basic from the workspace menu.</p>
+      <p>Open the project menu beside the logo to start a blank edit. Import files or folders, drag clips to tracks, then trim their edges. Tap a component icon for its menu or drag the icon onto an edge or centre. Workspace provides the component catalogue, hidden panels and display layouts. Choose a detail level or save a profile beside Export.</p>
       <p>All processing runs here. For an entirely local workflow, keep files in device folders outside automatic cloud sync. Use a project archive to carry the media with your edit. Browser recovery may ask you to relink originals.</p>
       <div class="form-grid">${[
         ['Space', 'Play or pause'],
@@ -80,6 +80,14 @@
     body.querySelector('[data-done]').onclick = body.close;
   }
   const items = {
+    workspace: (a) => F.dock.menu(a),
+    offline: () => F.offline.open(),
+    saveAs: () => F.saveProject(true),
+    split: F.split,
+    duplicate: () => F.duplicate(),
+    undo: F.undo,
+    redo: F.redo,
+    delete: () => F.deleteClips(),
     save: () => F.saveProject(),
     open: F.openProject,
     copy: () => F.saveProject(true),
@@ -131,17 +139,17 @@
     },
     poster: () => {
       F.pause();
-      F.poster.open();
+      F.dock.show('thumbnail');
     },
     flows: () => {
       F.pause();
-      F.flows.open();
+      F.dock.show('workflows');
     },
     fromClip: () => {
       F.pause();
       F.flows.fromClip(F.clip());
     },
-    mixer: () => F.sound.mixer(),
+    mixer: () => F.dock.show('mixer'),
     scopes: () => F.fx.scopes($('picture')),
     proxy: () => F.proxy.open(),
     sync: () => F.sound.sync(),
@@ -257,71 +265,83 @@
     full: F.toggleScreen,
     volume: F.monitorOutput,
   };
-  document.addEventListener('click', async (e) => {
-    const button = e.target.closest('[data-do]');
-    if (!button) return;
-    const fn = items[button.dataset.do];
-    if (fn)
-      try {
-        await fn(button);
-      } catch (err) {
-        F.error(err);
+  F.command = (action, anchor = $('workspaceMenu')) => {
+    if (typeof items[action] === 'function') return items[action](anchor);
+    if (F.dock.catalog[action]) return F.dock.show(action);
+  };
+  F.bindCommands = (doc) => {
+    doc.addEventListener('click', async (e) => {
+      const button = e.target.closest('[data-do]');
+      if (!button) return;
+      const fn = items[button.dataset.do];
+      if (fn)
+        try {
+          await fn(button);
+        } catch (err) {
+          F.error(err);
+        }
+    });
+    document.querySelectorAll('#dest button').forEach((b) => {
+      b.title = b.textContent.trim();
+    });
+    doc.addEventListener('keydown', (e) => {
+      if (
+        e.defaultPrevented ||
+        doc.querySelector('dialog[open]') ||
+        e.target.matches('input,textarea,select,[contenteditable=true]')
+      )
+        return;
+      const key = e.key.toLowerCase(),
+        ctrl = e.ctrlKey || e.metaKey;
+      if (!ctrl && key === 'escape') {
+        doc.querySelector('.dropdown')?.remove();
+        F.dock.escape();
+        $('monitor').classList.remove('cinema');
+        return;
       }
-  });
-  document.querySelectorAll('#dest button').forEach((b) => {
-    b.title = b.textContent.trim();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (document.querySelector('dialog[open]') || e.target.matches('input,textarea,select,[contenteditable=true]'))
-      return;
-    const key = e.key.toLowerCase(),
-      ctrl = e.ctrlKey || e.metaKey;
-    if (!ctrl && key === 'escape') {
-      document.querySelector('.dropdown')?.remove();
-      $('monitor').classList.remove('cinema');
-      return;
-    }
-    const fn = ctrl
-      ? { s: items.save, o: items.open, z: e.shiftKey ? F.redo : F.undo, y: F.redo, d: F.duplicate }[key]
-      : {
-          ' ': items.play,
-          arrowleft: items.prev,
-          arrowright: items.next,
-          s: F.split,
-          l: items.loop,
-          delete: () => F.deleteClips(e.shiftKey),
-          backspace: () => F.deleteClips(e.shiftKey),
-          i: () => {
-            F.a = F.t;
-            if (F.b <= F.a) F.b = null;
-            F.refresh();
-          },
-          o: () => {
-            F.b = F.t;
-            if (F.a >= F.b) F.a = 0;
-            F.refresh();
-          },
-          home: items.start,
-          end: items.end,
-        }[key];
-    if (fn) {
+      const fn = ctrl
+        ? { s: items.save, o: items.open, z: e.shiftKey ? F.redo : F.undo, y: F.redo, d: F.duplicate }[key]
+        : {
+            ' ': items.play,
+            arrowleft: items.prev,
+            arrowright: items.next,
+            s: F.split,
+            l: items.loop,
+            delete: () => F.deleteClips(e.shiftKey),
+            backspace: () => F.deleteClips(e.shiftKey),
+            i: () => {
+              F.a = F.t;
+              if (F.b <= F.a) F.b = null;
+              F.refresh();
+            },
+            o: () => {
+              F.b = F.t;
+              if (F.a >= F.b) F.a = 0;
+              F.refresh();
+            },
+            home: items.start,
+            end: items.end,
+          }[key];
+      if (fn) {
+        e.preventDefault();
+        Promise.resolve(fn()).catch(F.error);
+      }
+    });
+    doc.addEventListener('dragover', (e) => {
+      if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+    });
+    doc.addEventListener('drop', (e) => {
+      if (!e.dataTransfer.files.length || e.defaultPrevented) return;
       e.preventDefault();
-      Promise.resolve(fn()).catch(F.error);
-    }
-  });
-  document.addEventListener('dragover', (e) => {
-    if (e.dataTransfer.types.includes('Files')) e.preventDefault();
-  });
-  document.addEventListener('drop', (e) => {
-    if (!e.dataTransfer.files.length || e.defaultPrevented) return;
-    e.preventDefault();
-    if (!document.querySelector('dialog[open]')) F.ingest([...e.dataTransfer.files]).catch(F.error);
-  });
+      if (!doc.querySelector('dialog[open]')) F.ingest([...e.dataTransfer.files]).catch(F.error);
+    });
+  };
+  F.bindCommands(document);
   F.refresh = () => {
     $('projectName').textContent = F.p.name;
     document.title = F.p.name + ' · Fusideo';
     $('res').textContent = `${F.p.width} × ${F.p.height} · ${F.p.fps} fps`;
-    document.querySelector('[data-do=loop]').classList.toggle('chosen', F.loop);
+    $('loopButton').classList.toggle('chosen', F.loop);
     const c = F.clip();
     if (!c || F.trackOf(c)?.type !== 'video' || F.trackOf(c).locked) {
       F.moveLayer = false;
@@ -332,6 +352,7 @@
     F.inspector();
     F.timeline.mount($('timeline'));
     F.preview();
+    F.dock.refresh();
   };
   F.resetHistory();
   F.workspace();
@@ -343,6 +364,5 @@
       $('startup').remove();
       document.querySelector('main').removeAttribute('inert');
     });
-  if (location.protocol !== 'file:' && 'serviceWorker' in navigator)
-    navigator.serviceWorker.register('./sw.js').catch(() => F.toast('Offline cache unavailable in this browser'));
+  F.offline.register();
 })();

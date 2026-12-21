@@ -202,3 +202,104 @@
     padding: 5px 8px;
   }
 }
+
+.fp-host {
+  container: poster / inline-size;
+  overflow: auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  box-sizing: border-box;
+  scrollbar-gutter: stable;
+}
+.fp-host .fp-left {
+  min-width: 0;
+}
+.fp-host .fp-strip .fp-picked {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.fp-host .fp-bar button {
+  white-space: normal;
+  height: auto;
+  min-height: 30px;
+}
+.fp-host[data-fd-detail='simple']
+  :is(
+    .fp-studio > .fp-bar:first-child,
+    [data-animated],
+    [data-chapters],
+    [data-sheet],
+    .fp-fields .fp-pair,
+    .fp-fields [data-code],
+    [data-count]
+  ),
+.fp-host[data-fd-detail='simple'] .fp-fields .field:has([data-code]),
+.fp-host[data-fd-detail='intermediate'] :is([data-chapters], [data-animated], [data-variable]),
+.fp-frames .fp-studio > .fp-bar:first-child,
+.fp-frames .fp-studio :is(.fp-controls, [data-reset], [data-clear], [data-animated], [data-chapters]) {
+  display: none;
+}
+.fp-host .fp-target,
+.fp-host .fp-target select {
+  max-width: 100%;
+  min-width: 0;
+}
+.fp-frames .fp-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fp-frames .fp-strip {
+  grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr));
+}
+.fp-frames .fp-strip canvas {
+  max-height: 120px;
+}
+.fp-host[data-fd-detail='simple'] button {
+  min-height: 39px;
+}
+@container poster (max-width:685px) {
+  .fp-host .fp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fp-host .fp-fields {
+    max-height: none;
+    overflow: visible;
+  }
+  .fp-host .fp-stage {
+    height: clamp(100px, 50cqw, 330px);
+  }
+  .fp-host .fp-step {
+    flex-wrap: wrap;
+  }
+  .fp-host .fp-bar {
+    gap: 6px;
+  }
+  .fp-host .fp-buttons,
+  .fp-host .fp-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container poster (max-width:345px) {
+  .fp-host .fp-pair,
+  .fp-host .fp-slider {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fp-host .fp-tabs button {
+    font-size: 11px;
+    padding: 0 3px;
+  }
+  .fp-host .fp-status {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .fp-host .fp-step [data-playhead] {
+    width: 100%;
+  }
+  .fp-host .fp-bar .grow {
+    display: none;
+  }
+  .fp-host .fp-slider {
+    gap: 0;
+  }
+}

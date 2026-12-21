@@ -209,6 +209,7 @@
     }
     if (errors.length) F.toast(`Skipped ${errors.length} unsupported or unreadable file(s) · ${errors[0]}`, 5200);
     if (added.length) {
+      F.recentImports = added.map((a) => a.id);
       F.autosave();
       F.refresh();
     }
@@ -266,7 +267,7 @@
     };
   const manifest = () => ({
     app: 'Fusideo',
-    version: '0.01',
+    version: '0.02',
     project: F.p,
     position: F.t,
     selection: [...F.selected],
@@ -291,12 +292,27 @@
   });
   F.autosave = () => {
     F.set('autosave', manifest());
+    F.backupEdit?.(manifest());
     F.lastSaved = false;
     revision++;
   };
   const slug = (s) => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'Fusideo';
-  F.saveProject = async (copy = false, zip = false) => {
-    const state = manifest(),
+  F.archivePlan = (onlyUsed = false) => {
+    const state = manifest();
+    if (onlyUsed) {
+      // Include nested copies and references from thumbnails, masks and logos.
+      const ids = new Set();
+      const scan = (x) => {
+        if (typeof x === 'string') ids.add(x);
+        else if (x && typeof x === 'object') for (const part of Object.values(x)) scan(part);
+      };
+      scan(state.project);
+      state.media = state.media.filter((a) => ids.has(a.id));
+    }
+    return state;
+  };
+  F.saveProject = async (copy = false, zip = false, onlyUsed = false) => {
+    const state = F.archivePlan(zip && onlyUsed),
       snapshot = JSON.stringify(state, null, 2),
       savedRevision = revision;
     const name = slug(F.p.name) + (copy ? ' - copy' : '') + (zip ? '.zip' : '.fusideo');
@@ -333,7 +349,7 @@
       }
       if (!zip && !copy) projectHandle = handle;
     } else F.download(blob, name);
-    if (savedRevision === revision) F.lastSaved = true;
+    if (savedRevision === revision && !onlyUsed) F.lastSaved = true;
     F.toast(handle ? 'Project saved' : 'Project download started');
   };
   const demoFile = (sample) => {
@@ -348,6 +364,7 @@
     F.moveLayer = false;
     $('moveLayer').classList.remove('chosen');
     F.clearPlayback();
+    F.recentImports = [];
     F.assets.forEach((a) => {
       if (a.url) URL.revokeObjectURL(a.url);
       if (a.proxyUrl) URL.revokeObjectURL(a.proxyUrl);
@@ -369,6 +386,7 @@
     F.lastSaved = true;
   };
   F.startProject = async (demo = false, first = false) => {
+    if (F.flows.running?.()) return F.toast('Finish or stop the active batch before switching projects.');
     if (
       !first &&
       !F.lastSaved &&
@@ -447,6 +465,7 @@
         throw Error('Invalid timeline clip');
   }
   async function open(m, archive, handle) {
+    if (F.flows.running?.()) throw Error('Finish or stop the active batch before switching projects.');
     validate(m);
     const next = [];
     for (const item of m.media) {
@@ -560,6 +579,10 @@
       }
     }
     $('openProject').click();
+  };
+  F.restoreCheckpoint = async (state) => {
+    await open(state);
+    F.lastSaved = false;
   };
   F.boot = async () => {
     const state = F.get('autosave', null);

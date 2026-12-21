@@ -1,28 +1,52 @@
-const version = 'fusideo-001-r2';
+const version = 'fusideo-002-ea261e0b4be7';
 const cacheName = version + '-' + self.registration.scope;
 const files = [
-  './',
-  'index.html',
-  'app.css',
-  'Fusideo-Cover.png',
-  'mark.svg',
-  'manifest.webmanifest',
-  'vendor/inter.woff2',
-  'vendor/media.js',
-  'vendor/icons.js',
-  'sample.js',
-  'core.js',
-  'proxy.js',
-  'projects.js',
-  'editor.js',
-  'workspace.js',
-  'inspector.js',
-  'library.js',
-  'playback.js',
-  ...['audio', 'timeline', 'effects', 'rules', 'poster', 'workflows', 'export'].flatMap((name) => [
-    name + '.js',
-    name + '.css',
-  ]),
+  "./",
+  "index.html",
+  "vendor/inter.woff2",
+  "icon-512.png",
+  "mark.svg",
+  "icon-192.png",
+  "manifest.webmanifest",
+  "app.css",
+  "timeline.css",
+  "effects.css",
+  "audio.css",
+  "poster.css",
+  "rules.css",
+  "workflows.css",
+  "export.css",
+  "story.css",
+  "picture.css",
+  "toolsdesk.css",
+  "dock.css",
+  "Fusideo-Cover.png",
+  "vendor/icons.js",
+  "vendor/media.js",
+  "sample.js",
+  "core.js",
+  "audio.js",
+  "effects.js",
+  "timeline.js",
+  "rules.js",
+  "poster.js",
+  "export.js",
+  "workflows.js",
+  "projects.js",
+  "playback.js",
+  "workspace.js",
+  "inspector.js",
+  "library.js",
+  "proxy.js",
+  "story.js",
+  "picture.js",
+  "toolsdesk.js",
+  "offline.js",
+  "catalog.js",
+  "views.js",
+  "dock.js",
+  "windows.js",
+  "editor.js"
 ];
 const urls = new Set(files.map((name) => new URL(name, self.registration.scope).href));
 self.addEventListener('install', (event) =>
@@ -50,4 +74,12 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.open(cacheName).then(async (cache) => (await cache.match(url.href)) || fetch(url.href))
   );
+});
+self.addEventListener('message',event=>{
+ event.waitUntil((async()=>{
+   const cache=await caches.open(cacheName);
+   if(event.data?.action==='repair')await cache.addAll(files).catch(()=>{});
+   const keys=new Set((await cache.keys()).map(r=>r.url));
+   event.ports[0]?.postMessage({ready:[...urls].every(url=>keys.has(url)),count:urls.size,version});
+ })());
 });
